@@ -1,0 +1,153 @@
+import Foundation
+
+// MARK: - Drinks
+
+enum DrinkKind: String, Codable, CaseIterable, Identifiable {
+    case water, coffee, tea, energyDrink, soda, juice, milk, sportsDrink, alcohol, other
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .water: return "Water"
+        case .coffee: return "Coffee"
+        case .tea: return "Tea"
+        case .energyDrink: return "Energy drink"
+        case .soda: return "Soda"
+        case .juice: return "Juice"
+        case .milk: return "Milk"
+        case .sportsDrink: return "Sports drink"
+        case .alcohol: return "Alcohol"
+        case .other: return "Other"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .water: return "drop.fill"
+        case .coffee: return "cup.and.saucer.fill"
+        case .tea: return "leaf.fill"
+        case .energyDrink: return "bolt.fill"
+        case .alcohol: return "wineglass.fill"
+        case .sportsDrink: return "figure.run"
+        default: return "mug.fill"
+        }
+    }
+}
+
+struct DrinkEntry: Codable, Identifiable {
+    var id = UUID()
+    var date: Date
+    var kind: DrinkKind
+    var ml: Int
+    var caffeineMg: Int
+}
+
+/// Typical caffeine contents. Real values vary by brand and preparation, so
+/// every preset is an estimate and can be edited before logging.
+struct CaffeinePreset: Identifiable {
+    let id = UUID()
+    let name: String
+    let kind: DrinkKind
+    let ml: Int
+    let mg: Int
+
+    static let all: [CaffeinePreset] = [
+        .init(name: "Espresso", kind: .coffee, ml: 30, mg: 63),
+        .init(name: "Double espresso", kind: .coffee, ml: 60, mg: 126),
+        .init(name: "Filter coffee", kind: .coffee, ml: 240, mg: 95),
+        .init(name: "Instant coffee", kind: .coffee, ml: 240, mg: 60),
+        .init(name: "Cappuccino / latte", kind: .coffee, ml: 250, mg: 63),
+        .init(name: "Black tea", kind: .tea, ml: 240, mg: 47),
+        .init(name: "Green tea", kind: .tea, ml: 240, mg: 28),
+        .init(name: "Energy drink 250 ml", kind: .energyDrink, ml: 250, mg: 80),
+        .init(name: "Cola 330 ml", kind: .soda, ml: 330, mg: 34),
+        .init(name: "Pre-workout", kind: .other, ml: 300, mg: 200),
+    ]
+}
+
+// MARK: - Training
+
+enum Sport: String, Codable, CaseIterable, Identifiable {
+    case football, gym, running, walking, cycling, other
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .football: return "soccerball"
+        case .gym: return "dumbbell.fill"
+        case .running: return "figure.run"
+        case .walking: return "figure.walk"
+        case .cycling: return "bicycle"
+        case .other: return "figure.mixed.cardio"
+        }
+    }
+    /// Sports where a pre-session carb reminder is sent regardless of duration.
+    var isEndurance: Bool { self == .football || self == .running || self == .cycling }
+}
+
+struct Workout: Codable, Identifiable {
+    var id = UUID()
+    var sport: Sport
+    var start: Date
+    var durationMin: Int
+    var preKg: Double?
+    var postKg: Double?
+    var fluidMl: Int = 0
+    var done = false
+
+    var end: Date { start.addingTimeInterval(Double(durationMin) * 60) }
+
+    /// ESTIMATE. Weight lost plus fluid drunk during the session, in litres.
+    /// Ignores urine, food and clothing weight, so treat it as a rough figure.
+    var fluidLossL: Double? {
+        guard let pre = preKg, let post = postKg else { return nil }
+        return max(0, pre - post + Double(fluidMl) / 1000)
+    }
+
+    /// ESTIMATE, litres per hour.
+    var sweatRateLPerH: Double? {
+        guard let loss = fluidLossL, durationMin > 0 else { return nil }
+        return loss / (Double(durationMin) / 60)
+    }
+}
+
+// MARK: - Settings
+
+struct AppSettings: Codable {
+    var waterGoalMl = 2500
+    var countOtherDrinks = true
+    var addForTraining = true
+    var waterReminders = true
+    var reminderIntervalMin = 90
+    var wakeMin = 8 * 60
+    var bedMin = 23 * 60
+    var creatineReminder = true
+    var creatineMin = 10 * 60
+    var creatineGrams = 5.0
+    var carbReminders = true
+    var caffeineReminders = true
+    var caffeineHalfLifeH = 5.0
+    var caffeineCutoffH = 8
+    var caffeineDailyLimitMg = 400
+}
+
+struct Tip: Identifiable {
+    let id = UUID()
+    let symbol: String
+    let title: String
+    let text: String
+    var isEstimate = false
+}
+
+// MARK: - Date helpers
+
+extension Date {
+    var dayStart: Date { Calendar.current.startOfDay(for: self) }
+    func isSameDay(_ other: Date) -> Bool { Calendar.current.isDate(self, inSameDayAs: other) }
+    func addingDays(_ n: Int) -> Date { Calendar.current.date(byAdding: .day, value: n, to: self) ?? self }
+    /// This day at the given minutes after midnight.
+    func at(minutes: Int) -> Date { dayStart.addingTimeInterval(Double(minutes) * 60) }
+    var timeText: String { formatted(date: .omitted, time: .shortened) }
+}
+
+func litres(_ ml: Int) -> String { String(format: "%.2f L", Double(ml) / 1000) }

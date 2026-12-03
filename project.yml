@@ -1,0 +1,31 @@
+name: HealthCoach
+options:
+  bundleIdPrefix: com.leith
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  HealthCoach:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Health Coach
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        NSBluetoothAlwaysUsageDescription: Health Coach connects to your bracelet to read its health data.
+        UIBackgroundModes: [bluetooth-central]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leith.healthcoach
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"
+schemes:
+  HealthCoach:
+    build:
+      targets:
+        HealthCoach: all
