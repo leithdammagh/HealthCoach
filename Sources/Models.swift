@@ -95,6 +95,18 @@ struct CheckIn: Codable {
     var mood = 0
 }
 
+struct Lift: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var kg: Double
+    var reps: Int
+    var sets: Int
+
+    /// ESTIMATE of the one-rep maximum (Epley formula).
+    var oneRepMax: Double { reps <= 1 ? kg : kg * (1 + Double(reps) / 30) }
+}
+
+/// New fields are optional so sessions saved by older versions still load.
 struct Workout: Codable, Identifiable {
     var id = UUID()
     var sport: Sport
@@ -104,6 +116,14 @@ struct Workout: Codable, Identifiable {
     var postKg: Double?
     var fluidMl: Int = 0
     var done = false
+    var kind: String?          // "Training", "Match", "Friendly game"
+    var focus: [String]?       // muscle groups or skills worked on
+    var lifts: [Lift]?
+    var result: String?        // e.g. "6-4 6-3"
+    var won: Bool?
+    var effort: Int?           // 1 to 10, how hard it felt
+    var energy: Int?           // 1 to 5, how you felt during it
+    var live: Bool?            // started with the Start button and still running
 
     var end: Date { start.addingTimeInterval(Double(durationMin) * 60) }
 
@@ -158,6 +178,10 @@ struct AppSettings: Codable {
     // Bottle (0 ml means not set). Level runs from 1 (full) to 0 (empty).
     var bottleMl = 0
     var bottleLevel = 1.0
+    // Padel (level on the common 1 to 7 scale; 0 means not set)
+    var padelLevel = 3.0
+    var padelFocus = ["Smash", "Tactics and positioning", "Consistency"]
+    var padelSide = "Right"
 
     init() {}
 
@@ -189,6 +213,9 @@ struct AppSettings: Codable {
         stepGoal = int(.stepGoal, 10000)
         bottleMl = int(.bottleMl, 0)
         bottleLevel = dbl(.bottleLevel, 1)
+        padelLevel = dbl(.padelLevel, 3)
+        padelFocus = (try? c.decodeIfPresent([String].self, forKey: .padelFocus)) ?? ["Smash", "Tactics and positioning", "Consistency"]
+        padelSide = (try? c.decodeIfPresent(String.self, forKey: .padelSide)) ?? "Right"
     }
 }
 

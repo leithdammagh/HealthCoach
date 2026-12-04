@@ -1,8 +1,48 @@
 import SwiftUI
 
 /// One place to record everything the bracelet cannot measure.
+/// Adds coffees after the fact, each with the time it was drunk.
+struct ForgotSheet: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var preset = 0
+    @State private var when = Date()
+    @State private var added: [String] = []
+
+    var body: some View {
+        let presets = Array(CaffeinePreset.all.prefix(6))
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Drink", selection: $preset) {
+                        ForEach(Array(presets.enumerated()), id: \.offset) { i, p in Text("\(p.name), \(p.mg) mg").tag(i) }
+                    }
+                    DatePicker("When", selection: $when, in: ...Date())
+                    Button("Add this one") {
+                        let p = presets[min(preset, presets.count - 1)]
+                        store.addDrink(kind: p.kind, ml: p.ml, caffeineMg: p.mg, date: when)
+                        added.append("\(p.name) at \(when.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                } footer: {
+                    Text("Pick the time you actually drank it, today or an earlier day. Add as many as you need, one after the other; sleep and stress analysis use these times.")
+                }
+                if !added.isEmpty {
+                    Section {
+                        ForEach(added, id: \.self) { Label($0, systemImage: "checkmark.circle.fill") }
+                    } header: { Text("Added") }
+                }
+            }
+            .navigationTitle("Coffee I forgot to log")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
 struct LogView: View {
     @EnvironmentObject var store: Store
+    @State private var showForgot = false
+    @State private var showWater = false
 
     private var water: some View {
         let now = Date()
@@ -12,6 +52,9 @@ struct LogView: View {
                 Text("\(drunk) of \(goal) ml today").font(.subheadline)
             }
             BottleCard()
+            Button { showWater = true } label: {
+                Label("Add water from earlier, with its time", systemImage: "clock.arrow.circlepath").font(.subheadline.bold())
+            }
             NavigationLink { HydrationView() } label: {
                 Label("Other drinks and history", systemImage: "chevron.right").font(.subheadline.bold())
             }
@@ -41,6 +84,7 @@ struct LogView: View {
                     .buttonStyle(.plain)
                 }
             }
+            BigButton(title: "Add a coffee from earlier", symbol: "clock.arrow.circlepath") { showForgot = true }
             NavigationLink { CaffeineView() } label: {
                 Label("All drinks, curve and history", systemImage: "chevron.right").font(.subheadline.bold())
             }
@@ -81,6 +125,8 @@ struct LogView: View {
             training
             NapCard()
         }
+        .sheet(isPresented: $showForgot) { ForgotSheet() }
+        .sheet(isPresented: $showWater) { AddDrinkView(kind: .water) }
     }
 }
 

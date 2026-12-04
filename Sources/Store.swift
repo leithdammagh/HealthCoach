@@ -10,6 +10,7 @@ final class Store: ObservableObject {
     @Published var settings = AppSettings() { didSet { save() } }
     @Published var naps: [Nap] = [] { didSet { save() } }
     @Published var checkins: [String: CheckIn] = [:] { didSet { save() } }
+    @Published var actionsDone: [String: [String]] = [:] { didSet { save() } }
 
     private struct Snapshot: Codable {
         var drinks: [DrinkEntry]
@@ -18,6 +19,7 @@ final class Store: ObservableObject {
         var settings: AppSettings
         var naps: [Nap]?
         var checkins: [String: CheckIn]?
+        var actionsDone: [String: [String]]?
     }
 
     var fileURL: URL {
@@ -36,6 +38,7 @@ final class Store: ObservableObject {
             settings = snap.settings
             naps = snap.naps ?? []
             checkins = snap.checkins ?? [:]
+            actionsDone = snap.actionsDone ?? [:]
         }
     }
 
@@ -43,7 +46,7 @@ final class Store: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
-        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps, checkins: checkins)
+        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps, checkins: checkins, actionsDone: actionsDone)
         if let data = try? encoder.encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -99,6 +102,55 @@ final class Store: ObservableObject {
         if let energy { c.energy = energy }
         if let mood { c.mood = mood }
         checkins[dayKey(Date())] = c
+    }
+
+    // MARK: Coach actions
+
+    func isDone(_ actionID: String, on day: Date = Date()) -> Bool { actionsDone[dayKey(day)]?.contains(actionID) ?? false }
+
+    func toggleDone(_ actionID: String) {
+        var list = actionsDone[dayKey(Date())] ?? []
+        if let i = list.firstIndex(of: actionID) { list.remove(at: i) } else { list.append(actionID) }
+        actionsDone[dayKey(Date())] = list
+    }
+
+    /// Consecutive days, ending yesterday or today, with at least 3 actions ticked.
+    var actionStreak: Int {
+        var day = Date()
+        if (actionsDone[dayKey(day)]?.count ?? 0) < 3 { day = day.addingDays(-1) }
+        var count = 0
+        while (actionsDone[dayKey(day)]?.count ?? 0) >= 3 {
+            count += 1
+            day = day.addingDays(-1)
+        }
+        return count
+    }
+
+    // MARK: Training
+
+    var liveWorkout: Workout? { workouts.first { $0.live == true } }
+
+    func startLive(_ sport: Sport, kind: String?) {
+        guard liveWorkout == nil else { return }
+        var w = Workout(sport: sport, start: Date(), durationMin: 0)
+        w.kind = kind
+        w.live = true
+        addWorkout(w)
+    }
+
+    func endLive() -> UUID? {
+        guard let i = workouts.firstIndex(where: { $0.live == true }) else { return nil }
+        workouts[i].durationMin = max(1, Int(Date().timeIntervalSince(workouts[i].start) / 60))
+        workouts[i].live = nil
+        workouts[i].done = true
+        return workouts[i].id
+    }
+
+    /// Best previous set for an exercise, by estimated one-rep maximum.
+    func bestLift(_ name: String, before date: Date) -> Lift? {
+        workouts.filter { $0.start < date }.flatMap { $0.lifts ?? [] }
+            .filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            .max { $0.oneRepMax < $1.oneRepMax }
     }
 
     // MARK: Naps

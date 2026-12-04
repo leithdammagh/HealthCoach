@@ -334,6 +334,7 @@ struct TodayView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     NavigationLink { ProfileView() } label: { ProfileHeader() }.buttonStyle(.plain)
+                    ActionsCard()
                     balanceCard
                     if band.hasData {
                         rings
@@ -347,7 +348,6 @@ struct TodayView: View {
                     checkInCard
                     planCard
                     quickLog
-                    coach
                     if let last = band.lastSync {
                         Text("Bracelet synced \(last.formatted(date: .abbreviated, time: .shortened))" + (band.battery.map { " · battery \($0)%" } ?? ""))
                             .font(.caption).foregroundStyle(.secondary)

@@ -23,9 +23,8 @@ struct SettingsView: View {
                     Toggle("Count other drinks toward goal", isOn: $store.settings.countOtherDrinks)
                     Toggle("Add 500 ml per training hour", isOn: $store.settings.addForTraining)
                     Toggle("Water reminders", isOn: $store.settings.waterReminders)
-                    Stepper("Remind every \(store.settings.reminderIntervalMin) min", value: $store.settings.reminderIntervalMin, in: 30...240, step: 15)
                 } header: { Text("Hydration") } footer: {
-                    Text("Reminders restart from your last logged drink and stop once the goal is reached.")
+                    Text("Reminders split what is left of your goal into portions and spread them evenly until 90 minutes before bed. Each drink you log reshapes the rest of the day, and they stop once the goal is reached.")
                 }
 
                 Section {

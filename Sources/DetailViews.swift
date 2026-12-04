@@ -54,6 +54,34 @@ struct SleepDetailView: View {
         return out
     }
 
+    private func rating(_ score: Int) -> String {
+        score >= 85 ? "Excellent" : score >= 70 ? "Good" : score >= 55 ? "Fair" : "Poor"
+    }
+
+    /// Wake-ups with their times, plus what the bracelet shows about movement.
+    private func wakeCard(_ n: SleepNight) -> some View {
+        let awake = spans(n).filter { $0.stage == 5 }
+        let lo = Int(n.start.timeIntervalSince1970), hi = Int(n.end.timeIntervalSince1970)
+        let steps = band.steps.filter { $0.key >= lo && $0.key < hi }.reduce(0) { $0 + $1.value.steps }
+        let beats = band.hr.filter { $0.key >= lo && $0.key <= hi }.sorted { $0.key < $1.key }.map { $0.value }
+        let low = beats.min() ?? 0
+        let spikes = beats.filter { low > 0 && $0 >= low + 15 }.count
+        return Card(title: "Wake-ups and movement", symbol: "figure.walk.motion") {
+            Row("Fell asleep", n.start.timeText)
+            Row("Woke up for the day", n.end.timeText)
+            if awake.isEmpty {
+                Text("No wake-ups recorded during the night.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(awake) { span in
+                Row("Awake", "\(span.start.timeText) to \(span.end.timeText), \(Int(span.end.timeIntervalSince(span.start) / 60)) min")
+            }
+            Divider()
+            Row("Steps during the night", "\(steps)")
+            Row("Restless moments", "\(spikes)")
+            Footnote("The bracelet does not share its raw movement data. Steps during the night show when you got up, and restless moments count 5-minute readings where your heart rate was 15 bpm or more above the night's lowest, which usually goes with moving or light waking. Both are indirect signs.")
+        }
+    }
+
     private func nightPicker(_ n: SleepNight) -> some View {
         HStack {
             Button { index = min(nights.count - 1, index + 1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
@@ -74,6 +102,7 @@ struct SleepDetailView: View {
             HStack(spacing: 18) {
                 Ring(value: Double(a.score) / 100, text: "\(a.score)", label: "Sleep score", size: 118, line: 12).frame(width: 130)
                 VStack(alignment: .leading, spacing: 6) {
+                    Text(rating(a.score)).font(.headline).foregroundStyle(Theme.accent)
                     Text(hoursText(n.asleepMinutes)).font(.system(size: 38, weight: .bold, design: .rounded))
                     Text("asleep").foregroundStyle(.secondary)
                     Text("\(n.start.timeText) to \(n.end.timeText)").font(.subheadline).foregroundStyle(.secondary)
@@ -91,6 +120,8 @@ struct SleepDetailView: View {
                 Stat("Consistency", a.consistency.map { "\($0)%" } ?? "needs 3 nights"),
                 Stat("Sleep debt, 7 nights", hoursText(a.debtMin)),
                 Stat("Woke up", "\(n.awakenings) times"),
+                Stat("Naps that day", hoursText(store.napMinutes(on: n.end))),
+                Stat("Total with naps", hoursText(n.asleepMinutes + store.napMinutes(on: n.end))),
             ])
 
             Card(title: "Tonight", symbol: "bed.double.fill") {
@@ -142,6 +173,7 @@ struct SleepDetailView: View {
                 nightPicker(n)
                 analysis(n)
                 stages(n)
+                wakeCard(n)
                 bodyCard(n)
                 AdviceCard(items: advice(n))
                 NapCard()
@@ -621,6 +653,29 @@ struct InsightsView: View {
         }
     }
 
+    private var goalsCard: some View {
+        let goals = Goals(store: store, band: band)
+        return Card(title: "Your personal goals", symbol: "target") {
+            if !goals.ready {
+                ProgressView(value: Double(min(3, goals.daysCollected)) / 3) {
+                    Text("Learning your baseline: day \(min(3, goals.daysCollected)) of 3").font(.subheadline.bold())
+                }
+                Text("After 3 full days of bracelet data the app sets goals from your own averages instead of generic targets, and keeps adjusting them every day.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(goals.items) { g in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: g.symbol).foregroundStyle(Theme.accent).frame(width: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(g.title): \(g.target)").font(.subheadline.bold())
+                        Text(g.basis).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if goals.ready { HStack { CalculatedBadge(); Spacer() } }
+        }
+    }
+
     private func pillars(_ balance: Balance) -> some View {
         Card(title: "Balance today", symbol: "circle.hexagongrid.fill") {
             ForEach(balance.pillars) { p in
@@ -641,7 +696,9 @@ struct InsightsView: View {
     var body: some View {
         let insights = Insights(store: store, band: band)
         let balance = Balance(store: store, band: band)
-        Screen("Insights") {
+        Screen("Coach") {
+            ActionsCard(limit: 12)
+            goalsCard
             pillars(balance)
             if let f = balance.focus {
                 Card(title: "Focus today: \(f.name)", symbol: "scope") {
