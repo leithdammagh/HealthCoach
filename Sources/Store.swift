@@ -9,6 +9,7 @@ final class Store: ObservableObject {
     @Published var creatine: [Date] = [] { didSet { save() } }
     @Published var settings = AppSettings() { didSet { save() } }
     @Published var naps: [Nap] = [] { didSet { save() } }
+    @Published var checkins: [String: CheckIn] = [:] { didSet { save() } }
 
     private struct Snapshot: Codable {
         var drinks: [DrinkEntry]
@@ -16,6 +17,7 @@ final class Store: ObservableObject {
         var creatine: [Date]
         var settings: AppSettings
         var naps: [Nap]?
+        var checkins: [String: CheckIn]?
     }
 
     var fileURL: URL {
@@ -33,6 +35,7 @@ final class Store: ObservableObject {
             creatine = snap.creatine
             settings = snap.settings
             naps = snap.naps ?? []
+            checkins = snap.checkins ?? [:]
         }
     }
 
@@ -40,7 +43,7 @@ final class Store: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
-        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps)
+        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps, checkins: checkins)
         if let data = try? encoder.encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -68,6 +71,35 @@ final class Store: ObservableObject {
     }
 
     func undoCreatine(on day: Date = Date()) { creatine.removeAll { $0.isSameDay(day) } }
+
+    // MARK: Bottle and check-in
+
+    /// Moves the bottle to a new level. Going down logs the water drunk; going up is a refill.
+    func setBottle(level: Double) {
+        let old = settings.bottleLevel
+        if level < old, settings.bottleMl > 0 {
+            addDrink(kind: .water, ml: Int(((old - level) * Double(settings.bottleMl)).rounded()))
+        }
+        settings.bottleLevel = level
+    }
+
+    /// Logs a fraction of a full bottle. Running past empty assumes it was refilled.
+    func drinkBottle(fraction: Double) {
+        guard settings.bottleMl > 0 else { return }
+        addDrink(kind: .water, ml: Int((fraction * Double(settings.bottleMl)).rounded()))
+        var level = settings.bottleLevel - fraction
+        if level < -0.001 { level += 1 }
+        settings.bottleLevel = max(0, level)
+    }
+
+    func checkIn(on day: Date = Date()) -> CheckIn { checkins[dayKey(day)] ?? CheckIn() }
+
+    func setCheckIn(energy: Int? = nil, mood: Int? = nil) {
+        var c = checkIn()
+        if let energy { c.energy = energy }
+        if let mood { c.mood = mood }
+        checkins[dayKey(Date())] = c
+    }
 
     // MARK: Naps
 

@@ -24,6 +24,12 @@ struct HydrationView: View {
         NavigationStack {
             List {
                 Section {
+                    BottleCard()
+                } header: { Text("My bottle") } footer: {
+                    Text("No need to know millilitres: tap how full the bottle is now and the app works out what you drank. Refill sets it back to full without logging anything.")
+                }
+
+                Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(store.hydrationMl(on: today)) / \(store.goalMl(on: today)) ml").font(.title.bold())
                         ProgressView(value: min(1, Double(store.hydrationMl(on: today)) / Double(max(1, store.goalMl(on: today)))))
@@ -119,6 +125,69 @@ struct AddDrinkView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+
+/// Logs water by bottle level instead of millilitres.
+struct BottleCard: View {
+    @EnvironmentObject var store: Store
+
+    private let levels: [(String, Double)] = [("Full", 1), ("¾", 0.75), ("½", 0.5), ("¼", 0.25), ("Empty", 0)]
+
+    var body: some View {
+        if store.settings.bottleMl == 0 {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("What size is your bottle?").font(.headline)
+                Text("It is printed on the label. Pick it once.").font(.caption).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach([330, 500, 600, 750, 1000, 1500], id: \.self) { ml in
+                        Button(ml >= 1000 ? String(format: "%g L", Double(ml) / 1000) : "\(ml) ml") {
+                            store.settings.bottleLevel = 1
+                            store.settings.bottleMl = ml
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        } else {
+            let level = store.settings.bottleLevel
+            VStack(spacing: 14) {
+                HStack(spacing: 18) {
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.3), lineWidth: 2)
+                        RoundedRectangle(cornerRadius: 12).fill(Color.blue.gradient)
+                            .frame(height: max(2, 116 * level)).padding(3)
+                    }
+                    .frame(width: 58, height: 124)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(Int((level * Double(store.settings.bottleMl)).rounded())) ml left").font(.title3.bold())
+                        Text("of your \(store.settings.bottleMl) ml bottle").font(.caption).foregroundStyle(.secondary)
+                        Text("Tap how full it is now").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    ForEach(levels, id: \.0) { name, value in
+                        Button { store.setBottle(level: value) } label: {
+                            Text(name).font(.subheadline.bold())
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundStyle(abs(level - value) < 0.01 ? Color.black : Color.primary)
+                                .background(abs(level - value) < 0.01 ? Theme.accent : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                HStack {
+                    Button("Refill") { store.setBottle(level: 1) }.buttonStyle(.bordered)
+                    Spacer()
+                    Button("Change bottle size") { store.settings.bottleMl = 0 }.font(.caption)
+                }
+            }
+            .padding(.vertical, 6)
         }
     }
 }

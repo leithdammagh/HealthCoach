@@ -11,8 +11,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func setup() {
         center.delegate = self
-        let w250 = UNNotificationAction(identifier: "W250", title: "Log 250 ml", options: [])
-        let w500 = UNNotificationAction(identifier: "W500", title: "Log 500 ml", options: [])
+        let bottle = Store.shared.settings.bottleMl > 0
+        let w250 = UNNotificationAction(identifier: "W250", title: bottle ? "Drank a quarter bottle" : "Log 250 ml", options: [])
+        let w500 = UNNotificationAction(identifier: "W500", title: bottle ? "Drank half a bottle" : "Log 500 ml", options: [])
         let taken = UNNotificationAction(identifier: "TAKEN", title: "Taken", options: [])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "WATER", actions: [w250, w500], intentIdentifiers: [], options: []),
@@ -142,8 +143,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let action = response.actionIdentifier
         DispatchQueue.main.async {
             switch action {
-            case "W250": Store.shared.addDrink(kind: .water, ml: 250)
-            case "W500": Store.shared.addDrink(kind: .water, ml: 500)
+            case "W250":
+                if Store.shared.settings.bottleMl > 0 { Store.shared.drinkBottle(fraction: 0.25) }
+                else { Store.shared.addDrink(kind: .water, ml: 250) }
+            case "W500":
+                if Store.shared.settings.bottleMl > 0 { Store.shared.drinkBottle(fraction: 0.5) }
+                else { Store.shared.addDrink(kind: .water, ml: 500) }
             case "TAKEN": Store.shared.markCreatineTaken()
             default: break
             }

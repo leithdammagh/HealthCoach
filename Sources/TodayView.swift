@@ -66,16 +66,42 @@ struct CalculatedBadge: View {
     }
 }
 
-/// CALCULATED day score: the average of whichever parts have data.
+/// CALCULATED balance score, as shown in the header and profile.
 struct DayScore {
-    var parts: [(String, Int)] = []
-    var total: Int? { parts.isEmpty ? nil : parts.reduce(0) { $0 + $1.1 } / parts.count }
+    var parts: [(String, Int)]
+    var total: Int?
 
     init(store: Store, band: BandData, now: Date = Date()) {
-        if let r = band.readiness(on: now) { parts.append(("Recovery", r.score)) }
-        if let n = band.night(endingOn: now) { parts.append(("Sleep", min(100, n.asleepMinutes * 100 / 480))) }
-        if band.hasData { parts.append(("Activity", min(100, band.stepsTotal(on: now) * 100 / max(1, store.settings.stepGoal)))) }
-        parts.append(("Hydration", min(100, store.hydrationMl(on: now) * 100 / max(1, store.goalMl(on: now)))))
+        let balance = Balance(store: store, band: band, now: now)
+        parts = balance.pillars.compactMap { p in p.score.map { (p.name, $0) } }
+        total = balance.total
+    }
+}
+
+struct ScaleRow: View {
+    let title: String
+    let symbol: String
+    let low: String
+    let high: String
+    let value: Int
+    let pick: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: symbol).font(.subheadline.bold())
+            HStack(spacing: 8) {
+                ForEach(1...5, id: \.self) { n in
+                    Button { pick(n) } label: {
+                        Text("\(n)").font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(value == n ? Color.black : Color.primary)
+                            .background(value == n ? Theme.accent : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack { Text(low); Spacer(); Text(high) }.font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -186,6 +212,42 @@ struct TodayView: View {
         .buttonStyle(.plain)
     }
 
+    private var balanceCard: some View {
+        let balance = Balance(store: store, band: band)
+        return NavigationLink { InsightsView() } label: {
+            Card(title: "Balance", symbol: "circle.hexagongrid.fill") {
+                HStack(spacing: 10) {
+                    ForEach(balance.pillars) { p in
+                        VStack(spacing: 6) {
+                            Image(systemName: p.symbol).foregroundStyle(Theme.accent)
+                            Text(p.score.map { "\($0)" } ?? "–").font(.system(.title3, design: .rounded).bold())
+                            Text(p.name).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                if let f = balance.focus {
+                    Text("Focus today: \(f.name). \(f.focus)").font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                HStack {
+                    Text("See what drives your sleep, stress and energy").font(.caption.bold()).foregroundStyle(Theme.accent)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.accent)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var checkInCard: some View {
+        let c = store.checkIn()
+        return Card(title: "How do you feel today?", symbol: "face.smiling") {
+            ScaleRow(title: "Energy", symbol: "bolt.fill", low: "drained", high: "full of energy", value: c.energy) { store.setCheckIn(energy: $0) }
+            ScaleRow(title: "Mood", symbol: "leaf.fill", low: "tense", high: "calm and clear", value: c.mood) { store.setCheckIn(mood: $0) }
+        }
+    }
+
     private var planCard: some View {
         let plan = Plan(store: store, band: band)
         let now = Date()
@@ -220,10 +282,20 @@ struct TodayView: View {
             ProgressView(value: min(1, Double(drunk) / Double(goal))) {
                 Text("\(drunk) / \(goal) ml water").font(.subheadline)
             }
-            HStack {
-                ForEach([250, 330, 500], id: \.self) { ml in
-                    Button("+\(ml) ml") { store.addDrink(kind: .water, ml: ml) }.buttonStyle(.borderedProminent)
+            if store.settings.bottleMl > 0 {
+                HStack {
+                    Button("Quarter bottle") { store.drinkBottle(fraction: 0.25) }.buttonStyle(.borderedProminent)
+                    Button("Half bottle") { store.drinkBottle(fraction: 0.5) }.buttonStyle(.borderedProminent)
+                    Button("Whole") { store.drinkBottle(fraction: 1) }.buttonStyle(.bordered)
                 }
+            } else {
+                HStack {
+                    ForEach([250, 330, 500], id: \.self) { ml in
+                        Button("+\(ml) ml") { store.addDrink(kind: .water, ml: ml) }.buttonStyle(.borderedProminent)
+                    }
+                }
+                Text("Drinking from a bottle? Set its size once in the Hydration tab and log by how much is gone.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Divider()
             HStack {
@@ -262,6 +334,7 @@ struct TodayView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     NavigationLink { ProfileView() } label: { ProfileHeader() }.buttonStyle(.plain)
+                    balanceCard
                     if band.hasData {
                         rings
                         tiles
@@ -271,6 +344,7 @@ struct TodayView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    checkInCard
                     planCard
                     quickLog
                     coach
@@ -309,7 +383,7 @@ struct ProfileView: View {
             Section {
                 HStack {
                     Spacer()
-                    Ring(value: Double(score.total ?? 0) / 100, text: score.total.map { "\($0)" } ?? "–", label: "Day score", size: 130, line: 13)
+                    Ring(value: Double(score.total ?? 0) / 100, text: score.total.map { "\($0)" } ?? "–", label: "Balance", size: 130, line: 13)
                     Spacer()
                 }
                 ForEach(score.parts, id: \.0) { name, value in
@@ -318,7 +392,7 @@ struct ProfileView: View {
                     }
                 }
             } header: { HStack { Text("Today"); CalculatedBadge() } } footer: {
-                Text("The day score is the average of the parts that have data: recovery, sleep against 8 hours, steps against your goal, and water against your goal.")
+                Text("Balance is the average of four pillars: sleep, calm, energy and body. A pillar with no data is left out instead of guessed.")
             }
 
             Section {

@@ -68,21 +68,31 @@ struct CaffeinePreset: Identifiable {
 // MARK: - Training
 
 enum Sport: String, Codable, CaseIterable, Identifiable {
-    case football, gym, running, walking, cycling, other
+    case football, gym, padel, running, walking
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
     var symbol: String {
         switch self {
         case .football: return "soccerball"
         case .gym: return "dumbbell.fill"
+        case .padel: return "tennis.racket"
         case .running: return "figure.run"
         case .walking: return "figure.walk"
-        case .cycling: return "bicycle"
-        case .other: return "figure.mixed.cardio"
         }
     }
     /// Sports where a pre-session carb reminder is sent regardless of duration.
-    var isEndurance: Bool { self == .football || self == .running || self == .cycling }
+    var isEndurance: Bool { self == .football || self == .running || self == .padel }
+
+    /// Sessions saved under a sport that no longer exists load as gym instead of failing.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Sport(rawValue: raw) ?? .gym
+    }
+}
+
+struct CheckIn: Codable {
+    var energy = 0   // 1 to 5, 0 = not answered
+    var mood = 0
 }
 
 struct Workout: Codable, Identifiable {
@@ -145,6 +155,9 @@ struct AppSettings: Codable {
     var heightCm = 0.0
     var age = 0
     var stepGoal = 10000
+    // Bottle (0 ml means not set). Level runs from 1 (full) to 0 (empty).
+    var bottleMl = 0
+    var bottleLevel = 1.0
 
     init() {}
 
@@ -174,6 +187,8 @@ struct AppSettings: Codable {
         heightCm = dbl(.heightCm, 0)
         age = int(.age, 0)
         stepGoal = int(.stepGoal, 10000)
+        bottleMl = int(.bottleMl, 0)
+        bottleLevel = dbl(.bottleLevel, 1)
     }
 }
 
@@ -194,6 +209,11 @@ extension Date {
     /// This day at the given minutes after midnight.
     func at(minutes: Int) -> Date { dayStart.addingTimeInterval(Double(minutes) * 60) }
     var timeText: String { formatted(date: .omitted, time: .shortened) }
+}
+
+func dayKey(_ date: Date) -> String {
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
 }
 
 func litres(_ ml: Int) -> String { String(format: "%.2f L", Double(ml) / 1000) }
