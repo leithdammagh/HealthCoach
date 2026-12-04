@@ -80,6 +80,9 @@ struct TrainingView: View {
                 _ = store.endLive()
                 ble.sync()
             }
+            NavigationLink { WorkoutDetail(id: w.id) } label: {
+                Label(w.sport == .padel ? "Open today's drills and details" : "Open session details", systemImage: "chevron.right").font(.subheadline.bold())
+            }
             Footnote("Ending syncs the bracelet so the report can use the heart rate recorded during the session.")
         }
     }
@@ -87,7 +90,12 @@ struct TrainingView: View {
     var body: some View {
         Group {
             Screen("Training") {
-                if let w = store.liveWorkout { live(w) } else { starter }
+                if let w = store.liveWorkout {
+                    live(w)
+                    if w.sport == .gym { GymLog(id: w.id) }
+                } else {
+                    starter
+                }
 
                 NavigationLink { PadelSettingsView() } label: {
                     HStack {
@@ -208,20 +216,11 @@ struct WorkoutDetail: View {
     @EnvironmentObject var ble: BLEManager
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var tracker = LocationTracker.shared
-    @State private var newName = ""
-    @State private var newKg = 20.0
-    @State private var newReps = 8
-    @State private var newSets = 3
-
     private var workout: Binding<Workout> {
         Binding(
             get: { store.workouts.first { $0.id == id } ?? Workout(sport: .gym, start: Date(), durationMin: 0) },
             set: { new in if let i = store.workouts.firstIndex(where: { $0.id == id }) { store.workouts[i] = new } }
         )
-    }
-
-    private func focusBinding() -> Binding<[String]> {
-        Binding(get: { workout.wrappedValue.focus ?? [] }, set: { workout.wrappedValue.focus = $0 })
     }
 
     private func reportCard(_ w: Workout) -> some View {
@@ -279,56 +278,6 @@ struct WorkoutDetail: View {
                     Text("Lost").tag(2)
                 }
                 .pickerStyle(.segmented)
-            }
-        }
-    }
-
-    private func gym(_ w: Workout) -> some View {
-        let groups = w.focus ?? []
-        let suggestions = groups.flatMap { Gym.exercises[$0] ?? [] }
-        return VStack(spacing: 16) {
-            Card(title: "What are you training?", symbol: "dumbbell.fill") {
-                Chips(options: Gym.groups, selected: focusBinding())
-            }
-            Card(title: "Exercises", symbol: "list.number") {
-                ForEach(w.lifts ?? []) { lift in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(lift.name).font(.subheadline.bold())
-                            Text(String(format: "%g kg × %d reps × %d sets · est. 1RM %.0f kg", lift.kg, lift.reps, lift.sets, lift.oneRepMax))
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let best = store.bestLift(lift.name, before: w.start), lift.oneRepMax > best.oneRepMax {
-                                Text("New personal best").font(.caption.bold()).foregroundStyle(Theme.accent)
-                            }
-                        }
-                        Spacer()
-                        Button { workout.wrappedValue.lifts?.removeAll { $0.id == lift.id } } label: { Image(systemName: "trash").frame(width: 40, height: 40) }
-                            .tint(Color.red)
-                    }
-                }
-                Divider()
-                Menu {
-                    ForEach(suggestions, id: \.self) { name in Button(name) { newName = name } }
-                } label: {
-                    Label(newName.isEmpty ? "Choose an exercise" : newName, systemImage: "chevron.up.chevron.down")
-                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44).panel(radius: 12)
-                }
-                .disabled(suggestions.isEmpty)
-                TextField("or type its name", text: $newName).textFieldStyle(.roundedBorder)
-                if !newName.isEmpty, let best = store.bestLift(newName, before: w.start) {
-                    Label(Gym.suggestion(from: best), systemImage: "arrow.up.right.circle.fill")
-                        .font(.caption).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
-                }
-                Stepper("Weight: \(String(format: "%g", newKg)) kg", value: $newKg, in: 0...400, step: 2.5)
-                Stepper("Reps: \(newReps)", value: $newReps, in: 1...50)
-                Stepper("Sets: \(newSets)", value: $newSets, in: 1...12)
-                BigButton(title: "Add exercise", symbol: "plus", disabled: newName.isEmpty) {
-                    var lifts = workout.wrappedValue.lifts ?? []
-                    lifts.append(Lift(name: newName, kg: newKg, reps: newReps, sets: newSets))
-                    workout.wrappedValue.lifts = lifts
-                    newName = ""
-                }
-                Footnote(suggestions.isEmpty ? "Pick muscle groups above to get exercise suggestions." : "Enter your best set for each exercise. The app remembers it and tells you what to aim for next time: one more rep until 12, then 2.5 kg more.")
             }
         }
     }
@@ -400,10 +349,165 @@ struct WorkoutDetail: View {
                 reportCard(w)
                 feedback(w)
             }
-            if w.sport == .gym { gym(w) }
+            if w.sport == .gym { GymLog(id: id) }
             if w.sport == .padel, w.kind == "Training" || !w.done { padel(w) }
             if w.sport == .running || w.sport == .walking { route(w) }
             details(w)
+        }
+    }
+}
+
+
+/// Gym session log: what you trained, every exercise, and what to beat next time.
+struct GymLog: View {
+    let id: UUID
+    @EnvironmentObject var store: Store
+    @State private var name = ""
+    @State private var kg = 20.0
+    @State private var reps = 8
+    @State private var sets = 3
+
+    private var workout: Workout { store.workouts.first { $0.id == id } ?? Workout(sport: .gym, start: Date(), durationMin: 0) }
+
+    private func update(_ change: (inout Workout) -> Void) {
+        guard let i = store.workouts.firstIndex(where: { $0.id == id }) else { return }
+        var w = store.workouts[i]
+        change(&w)
+        store.workouts[i] = w
+    }
+
+    private func volume(_ lifts: [Lift]) -> Int { Int(lifts.reduce(0.0) { $0 + $1.kg * Double($1.reps * $1.sets) }) }
+
+    /// The most recent earlier gym session that shares a muscle group with this one.
+    private var previous: Workout? {
+        let groups = Set(workout.focus ?? [])
+        guard !groups.isEmpty else { return nil }
+        return store.workouts
+            .filter { $0.sport == .gym && $0.id != id && $0.start < workout.start && !($0.lifts ?? []).isEmpty }
+            .filter { !groups.isDisjoint(with: Set($0.focus ?? [])) }
+            .max { $0.start < $1.start }
+    }
+
+    private func history(_ exercise: String) -> [(Date, Lift)] {
+        var out: [(Date, Lift)] = []
+        for w in store.workouts where w.sport == .gym && w.id != id {
+            for lift in w.lifts ?? [] where lift.name.caseInsensitiveCompare(exercise) == .orderedSame {
+                out.append((w.start, lift))
+            }
+        }
+        return Array(out.sorted { $0.0 > $1.0 }.prefix(4))
+    }
+
+    private var groupsCard: some View {
+        Card(title: "What are you training today?", symbol: "dumbbell.fill") {
+            Chips(options: Gym.groups, selected: Binding(get: { workout.focus ?? [] }, set: { new in update { $0.focus = new } }))
+            if (workout.focus ?? []).isEmpty {
+                Footnote("Tap one or more, for example Chest and Biceps. Exercise suggestions and your last session for them appear below.")
+            }
+        }
+    }
+
+    private func previousCard(_ last: Workout) -> some View {
+        Card(title: "Last time: \(last.start.formatted(date: .abbreviated, time: .omitted))", symbol: "clock.arrow.circlepath") {
+            ForEach(last.lifts ?? []) { lift in
+                Button {
+                    name = lift.name; kg = lift.kg; reps = lift.reps; sets = lift.sets
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lift.name).font(.subheadline.bold())
+                            Text(String(format: "%g kg × %d × %d sets", lift.kg, lift.reps, lift.sets)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("Use").font(.caption.bold()).foregroundStyle(Theme.accent)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            Footnote("Tap an exercise to load it below, then beat it. Total volume that day: \(volume(last.lifts ?? [])) kg.")
+        }
+    }
+
+    private var todayCard: some View {
+        let lifts = workout.lifts ?? []
+        return Card(title: "Today's exercises", symbol: "list.number") {
+            if lifts.isEmpty { Text("Nothing logged yet.").font(.subheadline).foregroundStyle(.secondary) }
+            ForEach(lifts) { lift in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lift.name).font(.subheadline.bold())
+                        Text(String(format: "%g kg × %d reps × %d sets · est. max %.0f kg", lift.kg, lift.reps, lift.sets, lift.oneRepMax))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let best = store.bestLift(lift.name, before: workout.start) {
+                            if lift.oneRepMax > best.oneRepMax {
+                                Label("New personal best", systemImage: "trophy.fill").font(.caption.bold()).foregroundStyle(Theme.accent)
+                            }
+                        } else {
+                            Text("First time logged").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button { update { $0.lifts?.removeAll { $0.id == lift.id } } } label: { Image(systemName: "trash").frame(width: 40, height: 40) }
+                        .tint(Color.red)
+                }
+            }
+            if !lifts.isEmpty {
+                Divider()
+                Row("Total volume", "\(volume(lifts)) kg")
+                if let last = previous {
+                    let before = volume(last.lifts ?? [])
+                    Row("Against last time", before > 0 ? "\(volume(lifts) >= before ? "+" : "")\((volume(lifts) - before) * 100 / before)%" : "–")
+                }
+            }
+        }
+    }
+
+    private var addCard: some View {
+        let suggestions = (workout.focus ?? []).flatMap { Gym.exercises[$0] ?? [] }
+        let past = name.isEmpty ? [] : history(name)
+        return Card(title: "Add an exercise", symbol: "plus.circle.fill") {
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(suggestions, id: \.self) { option in
+                            Button { name = option } label: {
+                                Text(option).font(.caption.bold())
+                                    .padding(.horizontal, 12).frame(minHeight: 36)
+                                    .foregroundStyle(name == option ? Color.black : Color.primary)
+                                    .background(name == option ? Theme.accent : Color.white.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            TextField("Exercise name", text: $name).textFieldStyle(.roundedBorder)
+            if let best = store.bestLift(name, before: workout.start), !name.isEmpty {
+                Label(Gym.suggestion(from: best), systemImage: "arrow.up.right.circle.fill")
+                    .font(.caption.bold()).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(past.enumerated()), id: \.offset) { _, item in
+                Text("\(item.0.formatted(date: .abbreviated, time: .omitted)): " + String(format: "%g kg × %d × %d", item.1.kg, item.1.reps, item.1.sets))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Stepper("Weight: \(String(format: "%g", kg)) kg", value: $kg, in: 0...400, step: 2.5)
+            Stepper("Reps: \(reps)", value: $reps, in: 1...50)
+            Stepper("Sets: \(sets)", value: $sets, in: 1...12)
+            BigButton(title: "Add to today", symbol: "plus", disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                let lift = Lift(name: name.trimmingCharacters(in: .whitespaces), kg: kg, reps: reps, sets: sets)
+                update { $0.lifts = ($0.lifts ?? []) + [lift] }
+                name = ""
+            }
+            Footnote("Enter your best set for each exercise (use 0 kg for bodyweight). Next time the app shows it and what to aim for: one more rep until 12, then 2.5 kg more. Estimated max uses the Epley formula.")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            groupsCard
+            if let last = previous { previousCard(last) }
+            todayCard
+            addCard
         }
     }
 }
