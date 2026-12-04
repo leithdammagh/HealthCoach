@@ -129,6 +129,42 @@ struct AppSettings: Codable {
     var caffeineHalfLifeH = 5.0
     var caffeineCutoffH = 8
     var caffeineDailyLimitMg = 400
+    // Profile (0 means not set yet)
+    var name = "Leith"
+    var weightKg = 0.0
+    var heightCm = 0.0
+    var age = 0
+    var stepGoal = 10000
+
+    init() {}
+
+    /// Tolerant decoding so that adding a setting never wipes saved data.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func int(_ k: CodingKeys, _ d: Int) -> Int { (try? c.decodeIfPresent(Int.self, forKey: k)) ?? d }
+        func dbl(_ k: CodingKeys, _ d: Double) -> Double { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? d }
+        func flag(_ k: CodingKeys, _ d: Bool) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)) ?? d }
+        waterGoalMl = int(.waterGoalMl, 2500)
+        countOtherDrinks = flag(.countOtherDrinks, true)
+        addForTraining = flag(.addForTraining, true)
+        waterReminders = flag(.waterReminders, true)
+        reminderIntervalMin = int(.reminderIntervalMin, 90)
+        wakeMin = int(.wakeMin, 480)
+        bedMin = int(.bedMin, 1380)
+        creatineReminder = flag(.creatineReminder, true)
+        creatineMin = int(.creatineMin, 600)
+        creatineGrams = dbl(.creatineGrams, 5)
+        carbReminders = flag(.carbReminders, true)
+        caffeineReminders = flag(.caffeineReminders, true)
+        caffeineHalfLifeH = dbl(.caffeineHalfLifeH, 5)
+        caffeineCutoffH = int(.caffeineCutoffH, 8)
+        caffeineDailyLimitMg = int(.caffeineDailyLimitMg, 400)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Leith"
+        weightKg = dbl(.weightKg, 0)
+        heightCm = dbl(.heightCm, 0)
+        age = int(.age, 0)
+        stepGoal = int(.stepGoal, 10000)
+    }
 }
 
 struct Tip: Identifiable {

@@ -22,7 +22,7 @@ struct HealthCoachApp: App {
             .environmentObject(ble)
             .environmentObject(band)
             .preferredColorScheme(.dark)
-            .tint(Color(red: 0.0, green: 0.86, blue: 0.75))
+            .tint(Theme.accent)
             .onAppear {
                 Notifier.shared.requestPermission()
                 ble.startIfPaired()
@@ -56,7 +56,25 @@ struct Card<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .panel()
+    }
+}
+
+/// App-wide look: deep navy backdrop with softly outlined glass panels.
+enum Theme {
+    static let accent = Color(red: 0.0, green: 0.86, blue: 0.75)
+    static let backdrop = LinearGradient(
+        colors: [Color(red: 0.05, green: 0.08, blue: 0.16), Color(red: 0.02, green: 0.03, blue: 0.07)],
+        startPoint: .top, endPoint: .bottom)
+    static let ring = AngularGradient(
+        colors: [Color(red: 0.0, green: 0.96, blue: 0.78), Color(red: 0.0, green: 0.67, blue: 1.0), Color(red: 0.59, green: 0.35, blue: 1.0), Color(red: 0.0, green: 0.96, blue: 0.78)],
+        center: .center)
+}
+
+extension View {
+    func panel(radius: CGFloat = 22) -> some View {
+        self.background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).stroke(Color.white.opacity(0.09), lineWidth: 1))
     }
 }
 

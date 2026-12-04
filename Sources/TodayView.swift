@@ -11,19 +11,22 @@ struct Ring: View {
     let value: Double
     let text: String
     let label: String
-    let color: Color
+    var size: CGFloat = 96
+    var line: CGFloat = 10
 
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
-                Circle().stroke(color.opacity(0.18), lineWidth: 10)
+                Circle().stroke(Color.white.opacity(0.08), lineWidth: line)
                 Circle().trim(from: 0, to: min(1, max(0.001, value)))
-                    .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .stroke(Theme.ring, style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text(text).font(.headline.bold()).minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 10)
+                    .shadow(color: Theme.accent.opacity(0.45), radius: 6)
+                Text(text).font(.system(size: size * 0.2, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, line + 4)
             }
-            .frame(width: 96, height: 96)
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            .frame(width: size, height: size)
+            if !label.isEmpty { Text(label).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity)
     }
@@ -34,16 +37,22 @@ struct Metric: View {
     let title: String
     let value: String
     let detail: String
+    var color: Color = Theme.accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title2.bold())
-            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            HStack {
+                Image(systemName: symbol).foregroundStyle(color)
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+            }
+            Text(value).font(.system(.title2, design: .rounded).bold()).foregroundStyle(.primary)
+            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
         }
-        .frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
         .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .panel(radius: 18)
     }
 }
 
@@ -57,189 +66,214 @@ struct CalculatedBadge: View {
     }
 }
 
+/// CALCULATED day score: the average of whichever parts have data.
+struct DayScore {
+    var parts: [(String, Int)] = []
+    var total: Int? { parts.isEmpty ? nil : parts.reduce(0) { $0 + $1.1 } / parts.count }
+
+    init(store: Store, band: BandData, now: Date = Date()) {
+        if let r = band.readiness(on: now) { parts.append(("Recovery", r.score)) }
+        if let n = band.night(endingOn: now) { parts.append(("Sleep", min(100, n.asleepMinutes * 100 / 480))) }
+        if band.hasData { parts.append(("Activity", min(100, band.stepsTotal(on: now) * 100 / max(1, store.settings.stepGoal)))) }
+        parts.append(("Hydration", min(100, store.hydrationMl(on: now) * 100 / max(1, store.goalMl(on: now)))))
+    }
+}
+
+struct ProfileHeader: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var band: BandData
+
+    private var initials: String {
+        let words = store.settings.name.split(separator: " ")
+        let letters = words.prefix(2).compactMap { $0.first }.map { String($0) }.joined().uppercased()
+        return letters.isEmpty ? "LD" : (letters.count == 1 ? letters + "D" : letters)
+    }
+
+    var body: some View {
+        let score = DayScore(store: store, band: band)
+        let hour = Calendar.current.component(.hour, from: Date())
+        HStack(spacing: 16) {
+            ZStack {
+                Circle().fill(Theme.ring).frame(width: 62, height: 62)
+                Circle().fill(Color(red: 0.05, green: 0.08, blue: 0.16)).frame(width: 54, height: 54)
+                Text(initials).font(.system(size: 20, weight: .bold, design: .rounded))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(store.settings.name).font(.title2.bold())
+                Text(score.parts.map { "\($0.0) \($0.1)" }.joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer()
+            Ring(value: Double(score.total ?? 0) / 100, text: score.total.map { "\($0)" } ?? "–", label: "", size: 64, line: 7)
+                .frame(width: 70)
+        }
+        .padding()
+        .panel()
+    }
+}
+
 struct TodayView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var band: BandData
     @EnvironmentObject var ble: BLEManager
     @State private var showSettings = false
 
-    private func samples(_ series: [(Date, Int)]) -> [Sample] { series.map { Sample(time: $0.0, value: $0.1) } }
-
-    var body: some View {
+    private var rings: some View {
         let now = Date()
-        let drunk = store.hydrationMl(on: now)
-        let goal = max(1, store.goalMl(on: now))
         let night = band.night(endingOn: now)
         let readiness = band.readiness(on: now)
         let steps = band.stepsTotal(on: now)
+        return VStack(spacing: 10) {
+            HStack {
+                NavigationLink { HRVDetailView() } label: {
+                    Ring(value: Double(readiness?.score ?? 0) / 100, text: readiness.map { "\($0.score)%" } ?? "–", label: "Readiness")
+                }
+                NavigationLink { SleepDetailView() } label: {
+                    Ring(value: Double(night?.asleepMinutes ?? 0) / 480, text: night.map { hoursText($0.asleepMinutes) } ?? "–", label: "Sleep")
+                }
+                NavigationLink { ActivityDetailView() } label: {
+                    Ring(value: Double(steps) / Double(max(1, store.settings.stepGoal)), text: "\(steps)", label: "Steps")
+                }
+            }
+            .buttonStyle(.plain)
+            if let r = readiness {
+                HStack { CalculatedBadge(); Spacer() }
+                ForEach(r.parts, id: \.self) { part in
+                    Text("• \(part)").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text("Readiness needs last night's sleep plus 3 earlier days of heart-rate and HRV history. Days collected: \(band.baselineDays).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding()
+        .panel()
+    }
+
+    private var tiles: some View {
+        let now = Date()
         let hr = band.hrSeries(on: now)
         let stress = band.stressSeries(on: now)
+        let night = band.night(endingOn: now)
+        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+            NavigationLink { HeartDetailView() } label: {
+                Metric(symbol: "heart.fill", title: "Heart rate", value: hr.last.map { "\($0.1) bpm" } ?? "–",
+                       detail: band.restingHR(on: now).map { "resting \($0) bpm" } ?? "no reading today", color: .red)
+            }
+            NavigationLink { SleepDetailView() } label: {
+                Metric(symbol: "moon.stars.fill", title: "Sleep", value: night.map { hoursText($0.asleepMinutes) } ?? "–",
+                       detail: night.map { "deep \(hoursText($0.minutes(stage: 3))) · REM \(hoursText($0.minutes(stage: 4)))" } ?? "needs QWatch account", color: .indigo)
+            }
+            NavigationLink { StressDetailView() } label: {
+                Metric(symbol: "brain.head.profile", title: "Stress", value: stress.last.map { "\($0.1)" } ?? "–",
+                       detail: band.averageStress(on: now).map { "average \($0) today" } ?? "no reading today", color: .teal)
+            }
+            NavigationLink { HRVDetailView() } label: {
+                Metric(symbol: "waveform.path.ecg", title: "HRV", value: band.averageHRV(on: now).map { "\($0) ms" } ?? "–",
+                       detail: "today's average", color: .green)
+            }
+            NavigationLink { SpO2DetailView() } label: {
+                Metric(symbol: "lungs.fill", title: "Blood oxygen", value: band.spo2Series(on: now).last.map { "\($0.1)%" } ?? "–",
+                       detail: band.spo2.isEmpty ? "needs QWatch account" : "latest hourly maximum", color: .cyan)
+            }
+            NavigationLink { ActivityDetailView() } label: {
+                Metric(symbol: "map.fill", title: "Distance", value: String(format: "%.2f km", Double(band.distanceM(on: now)) / 1000),
+                       detail: "steps, hourly chart and route map", color: .orange)
+            }
+        }
+        .buttonStyle(.plain)
+    }
 
+    private var planCard: some View {
+        let plan = Plan(store: store, band: band)
+        let now = Date()
+        return NavigationLink { PlanView() } label: {
+            Card(title: "My plan today", symbol: "target") {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(plan.waterMl) ml").font(.headline)
+                        Text("water, \(max(0, plan.waterMl - store.hydrationMl(on: now))) left").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(plan.lastCoffee.map { $0.timeText } ?? "none left").font(.headline)
+                        Text("last coffee").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(String(format: "%g", plan.creatineG)) g").font(.headline)
+                        Text(store.creatineTaken(on: now) ? "creatine, taken" : "creatine, due").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Text("Tap for how each figure is worked out.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var quickLog: some View {
+        let now = Date()
+        let drunk = store.hydrationMl(on: now), goal = max(1, store.goalMl(on: now))
+        return Card(title: "Quick log", symbol: "plus.circle.fill") {
+            ProgressView(value: min(1, Double(drunk) / Double(goal))) {
+                Text("\(drunk) / \(goal) ml water").font(.subheadline)
+            }
+            HStack {
+                ForEach([250, 330, 500], id: \.self) { ml in
+                    Button("+\(ml) ml") { store.addDrink(kind: .water, ml: ml) }.buttonStyle(.borderedProminent)
+                }
+            }
+            Divider()
+            HStack {
+                VStack(alignment: .leading) {
+                    HStack { Text("\(Int(store.caffeineActive(at: now))) mg").font(.subheadline.bold()); EstimateBadge() }
+                    Text("caffeine active, \(store.caffeineMg(on: now)) mg logged today").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if store.creatineTaken(on: now) {
+                    Button("Creatine ✓") { store.undoCreatine() }.buttonStyle(.bordered)
+                } else {
+                    Button("Creatine") { store.markCreatineTaken() }.buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+
+    private var coach: some View {
+        let tips = band.tips(now: Date(), store: store) + store.tips(now: Date())
+        return Card(title: "Coach", symbol: "sparkles") {
+            if tips.isEmpty { Text("Nothing to flag right now.").foregroundStyle(.secondary) }
+            ForEach(tips) { tip in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: tip.symbol).frame(width: 24).foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack { Text(tip.title).font(.subheadline.bold()); if tip.isEstimate { EstimateBadge() } }
+                        Text(tip.text).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    if !band.hasData {
+                    NavigationLink { ProfileView() } label: { ProfileHeader() }.buttonStyle(.plain)
+                    if band.hasData {
+                        rings
+                        tiles
+                    } else {
                         Card(title: "Bracelet", symbol: "dot.radiowaves.left.and.right") {
                             Text("No bracelet data yet. Open the Bracelet tab and connect your H59 to fill this dashboard.")
                                 .foregroundStyle(.secondary)
                         }
-                    } else {
-                        // Rings: readiness, sleep, steps
-                        VStack(spacing: 10) {
-                            HStack {
-                                Ring(value: Double(readiness?.score ?? 0) / 100,
-                                     text: readiness.map { "\($0.score)%" } ?? "–",
-                                     label: "Readiness", color: .green)
-                                Ring(value: Double(night?.asleepMinutes ?? 0) / 480,
-                                     text: night.map { hoursText($0.asleepMinutes) } ?? "–",
-                                     label: "Sleep", color: .indigo)
-                                Ring(value: Double(steps) / 10000,
-                                     text: "\(steps)", label: "Steps", color: .orange)
-                            }
-                            if let r = readiness {
-                                HStack { CalculatedBadge(); Spacer() }
-                                ForEach(r.parts, id: \.self) { Text("• \($0)").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                            } else {
-                                Text("Readiness needs last night's sleep plus 3 earlier days of heart-rate and HRV history. Days collected so far: \(band.baselineDays).")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-
-                        // Metric tiles
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                            Metric(symbol: "heart.fill", title: "Heart rate",
-                                   value: hr.last.map { "\($0.1) bpm" } ?? "–",
-                                   detail: hr.last.map { "at \($0.0.timeText)" } ?? "no reading today")
-                            Metric(symbol: "bed.double.fill", title: "Resting HR",
-                                   value: band.restingHR(on: now).map { "\($0) bpm" } ?? "–",
-                                   detail: "calculated from today's lowest readings")
-                            Metric(symbol: "waveform.path.ecg", title: "HRV",
-                                   value: band.averageHRV(on: now).map { "\($0) ms" } ?? "–",
-                                   detail: "today's average")
-                            Metric(symbol: "brain.head.profile", title: "Stress",
-                                   value: stress.last.map { "\($0.1)" } ?? "–",
-                                   detail: band.averageStress(on: now).map { "today's average \($0)" } ?? "no reading today")
-                            Metric(symbol: "lungs.fill", title: "Blood oxygen",
-                                   value: band.spo2Series(on: now).last.map { "\($0.1)%" } ?? "–",
-                                   detail: band.spo2.isEmpty ? "needs your QWatch account (Bracelet tab)" : "latest hourly maximum")
-                            Metric(symbol: "figure.walk", title: "Distance",
-                                   value: String(format: "%.2f km", Double(band.distanceM(on: now)) / 1000),
-                                   detail: "\(steps) steps today")
-                        }
-
-                        if let night {
-                            Card(title: "Last night", symbol: "moon.stars.fill") {
-                                Text("\(night.start.timeText) to \(night.end.timeText) · asleep \(hoursText(night.asleepMinutes)) · woke \(night.awakenings) times")
-                                    .font(.subheadline)
-                                Chart([2, 3, 4, 5], id: \.self) { stage in
-                                    BarMark(x: .value("Minutes", night.minutes(stage: stage)),
-                                            y: .value("Stage", SleepSegment(stage: stage, minutes: 0).name))
-                                        .foregroundStyle(stage == 5 ? Color.orange : Color.indigo.opacity(stage == 3 ? 1 : stage == 4 ? 0.75 : 0.5))
-                                        .annotation(position: .trailing) {
-                                            Text(hoursText(night.minutes(stage: stage))).font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                }
-                                .chartXAxis(.hidden)
-                                .frame(height: 150)
-                                Text("Stages are the bracelet's own estimate from movement and heart rate.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        } else {
-                            Card(title: "Sleep", symbol: "moon.stars.fill") {
-                                Text(ble.account.isEmpty
-                                     ? "Sleep stages need your QWatch Pro account name. Enter it in the Bracelet tab, then sync."
-                                     : "No night ending today was found on the bracelet.")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-
-                        if hr.count > 1 {
-                            Card(title: "Heart rate today", symbol: "heart.fill") {
-                                Chart(samples(hr)) { s in
-                                    LineMark(x: .value("Time", s.time), y: .value("bpm", s.value))
-                                        .interpolationMethod(.monotone)
-                                        .foregroundStyle(.red)
-                                }
-                                .chartYScale(domain: .automatic(includesZero: false))
-                                .frame(height: 150)
-                                Text("Min \(hr.map { $0.1 }.min() ?? 0) · Max \(hr.map { $0.1 }.max() ?? 0) bpm, one reading every 5 minutes")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-
-                        if stress.count > 1 {
-                            Card(title: "Stress today", symbol: "brain.head.profile") {
-                                Chart(samples(stress)) { s in
-                                    BarMark(x: .value("Time", s.time, unit: .minute), y: .value("Stress", s.value), width: .fixed(6))
-                                        .foregroundStyle(.teal)
-                                }
-                                .frame(height: 130)
-                                Text("The bracelet derives stress from heart-rate variability. It is a wellness estimate, not a diagnosis.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
                     }
-
-                    Card(title: "Hydration", symbol: "drop.fill") {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text("\(drunk) / \(goal) ml").font(.title3.bold())
-                                ProgressView(value: min(1, Double(drunk) / Double(goal)))
-                                Text("Logged by you, not measured by the bracelet").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        HStack {
-                            ForEach([250, 330, 500], id: \.self) { ml in
-                                Button("+\(ml) ml") { store.addDrink(kind: .water, ml: ml) }.buttonStyle(.borderedProminent)
-                            }
-                        }
-                    }
-
-                    Card(title: "Caffeine and creatine", symbol: "cup.and.saucer.fill") {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text("\(store.caffeineMg(on: now)) mg").font(.title3.bold())
-                                Text("caffeine today").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing) {
-                                HStack { Text("\(Int(store.caffeineActive(at: now))) mg").font(.title3.bold()); EstimateBadge() }
-                                Text("still active").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Divider()
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(store.creatineTaken(on: now) ? "Creatine taken" : "Creatine not taken").font(.subheadline.bold())
-                                Text("Streak: \(store.creatineStreak) days").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if store.creatineTaken(on: now) {
-                                Button("Undo") { store.undoCreatine() }.buttonStyle(.bordered)
-                            } else {
-                                Button("Mark taken") { store.markCreatineTaken() }.buttonStyle(.borderedProminent)
-                            }
-                        }
-                    }
-
-                    Card(title: "Coach", symbol: "sparkles") {
-                        let tips = band.tips(now: now, store: store) + store.tips(now: now)
-                        if tips.isEmpty {
-                            Text("Nothing to flag right now.").foregroundStyle(.secondary)
-                        }
-                        ForEach(tips) { tip in
-                            HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: tip.symbol).frame(width: 24).foregroundStyle(.tint)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack { Text(tip.title).font(.subheadline.bold()); if tip.isEstimate { EstimateBadge() } }
-                                    Text(tip.text).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-
+                    planCard
+                    quickLog
+                    coach
                     if let last = band.lastSync {
                         Text("Bracelet synced \(last.formatted(date: .abbreviated, time: .shortened))" + (band.battery.map { " · battery \($0)%" } ?? ""))
                             .font(.caption).foregroundStyle(.secondary)
@@ -247,6 +281,7 @@ struct TodayView: View {
                 }
                 .padding()
             }
+            .background(Theme.backdrop.ignoresSafeArea())
             .navigationTitle("Today")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -260,5 +295,68 @@ struct TodayView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
         }
+    }
+}
+
+struct ProfileView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var band: BandData
+
+    var body: some View {
+        let score = DayScore(store: store, band: band)
+        let s = store.settings
+        List {
+            Section {
+                HStack {
+                    Spacer()
+                    Ring(value: Double(score.total ?? 0) / 100, text: score.total.map { "\($0)" } ?? "–", label: "Day score", size: 130, line: 13)
+                    Spacer()
+                }
+                ForEach(score.parts, id: \.0) { name, value in
+                    ProgressView(value: Double(value) / 100) {
+                        HStack { Text(name); Spacer(); Text("\(value)").foregroundStyle(.secondary) }.font(.subheadline)
+                    }
+                }
+            } header: { HStack { Text("Today"); CalculatedBadge() } } footer: {
+                Text("The day score is the average of the parts that have data: recovery, sleep against 8 hours, steps against your goal, and water against your goal.")
+            }
+
+            Section {
+                TextField("Name", text: $store.settings.name)
+                HStack {
+                    Text("Weight (kg)")
+                    Spacer()
+                    TextField("kg", value: $store.settings.weightKg, format: .number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                }
+                HStack {
+                    Text("Height (cm)")
+                    Spacer()
+                    TextField("cm", value: $store.settings.heightCm, format: .number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                }
+                Stepper("Age: \(s.age == 0 ? "not set" : "\(s.age)")", value: $store.settings.age, in: 0...99)
+                Stepper("Step goal: \(s.stepGoal)", value: $store.settings.stepGoal, in: 2000...30000, step: 500)
+                if s.weightKg > 0, s.heightCm > 0 {
+                    LabeledContent("BMI", value: String(format: "%.1f", s.weightKg / pow(s.heightCm / 100, 2)))
+                }
+            } header: { Text("Profile") } footer: {
+                Text("Weight sets your water, caffeine and creatine targets. Age sets your heart-rate zones. Everything stays on this phone.")
+            }
+
+            Section {
+                NavigationLink("My plan: water, coffee, creatine, sleep") { PlanView() }
+            }
+
+            Section {
+                LabeledContent("Resting heart rate", value: band.baseline(before: Date(), band.restingHR).map { "\(Int($0.value)) bpm" } ?? "needs 3 days")
+                LabeledContent("HRV", value: band.baseline(before: Date(), band.averageHRV).map { "\(Int($0.value)) ms" } ?? "needs 3 days")
+                LabeledContent("Stress", value: band.baseline(before: Date(), band.averageStress).map { "\(Int($0.value))" } ?? "needs 3 days")
+                LabeledContent("Nights recorded", value: "\(band.nights.count)")
+            } header: { Text("Your baselines") } footer: {
+                Text("Averages over up to 14 earlier days stored in the app. Recommendations compare each day against these, not against other people.")
+            }
+        }
+        .navigationTitle(s.name)
     }
 }

@@ -213,8 +213,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     // MARK: Sync
 
-    /// Downloads today's and yesterday's history from the bracelet.
-    func sync() {
+    /// Downloads history from the bracelet: today and yesterday by default,
+    /// or the whole week it keeps in memory.
+    func sync(days: Int = 2) {
         guard isBand, !syncing, !measuring else { return }
         syncing = true
         syncText = "Syncing…"
@@ -226,7 +227,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 data.charging = p[2] != 0
             }
         }
-        for day in 0...1 {
+        for day in 0..<max(1, days) {
             let d = UInt8(day)
             uart(H59.cmdSteps, [d, 0x0F, 0x00, 0x5F, 0x01], wait: 3) { packets in
                 data.steps.merge(H59.parseSteps(packets)) { _, new in new }
@@ -248,7 +249,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             bc(H59.bcSleep, [0xFF, 0x01], wait: 4) { body in
                 data.mergeNights(H59.parseSleep(body))
             }
-            for day in 0...1 {
+            for day in 0..<max(1, days) {
                 bc(H59.bcSpO2, [UInt8(truncatingIfNeeded: -day)], wait: 4) { body in
                     data.spo2.merge(H59.parseSpO2(body, day: day)) { _, new in new }
                 }
@@ -374,7 +375,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             let gen = generation
             // Give the notification subscriptions a moment before the first request.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if gen == self.generation { self.sync() }
+                if gen == self.generation {
+                    // First time on this phone: pull the full week the bracelet stores.
+                    let first = !self.defaults.bool(forKey: "weekSynced")
+                    self.defaults.set(true, forKey: "weekSynced")
+                    self.sync(days: first ? 7 : 2)
+                }
             }
         }
     }
