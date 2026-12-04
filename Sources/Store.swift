@@ -8,12 +8,14 @@ final class Store: ObservableObject {
     @Published var workouts: [Workout] = [] { didSet { save() } }
     @Published var creatine: [Date] = [] { didSet { save() } }
     @Published var settings = AppSettings() { didSet { save() } }
+    @Published var naps: [Nap] = [] { didSet { save() } }
 
     private struct Snapshot: Codable {
         var drinks: [DrinkEntry]
         var workouts: [Workout]
         var creatine: [Date]
         var settings: AppSettings
+        var naps: [Nap]?
     }
 
     var fileURL: URL {
@@ -30,6 +32,7 @@ final class Store: ObservableObject {
             workouts = snap.workouts
             creatine = snap.creatine
             settings = snap.settings
+            naps = snap.naps ?? []
         }
     }
 
@@ -37,7 +40,7 @@ final class Store: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
-        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings)
+        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps)
         if let data = try? encoder.encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -65,6 +68,30 @@ final class Store: ObservableObject {
     }
 
     func undoCreatine(on day: Date = Date()) { creatine.removeAll { $0.isSameDay(day) } }
+
+    // MARK: Naps
+
+    var activeNap: Nap? { naps.first { $0.end == nil } }
+
+    func startNap(plannedMin: Int) {
+        guard activeNap == nil else { return }
+        naps.append(Nap(start: Date(), plannedMin: plannedMin))
+    }
+
+    func endNap() {
+        if let i = naps.firstIndex(where: { $0.end == nil }) { naps[i].end = Date() }
+    }
+
+    func addNap(start: Date, end: Date, detected: Bool) {
+        naps.append(Nap(start: start, end: end, detected: detected))
+        naps.sort { $0.start < $1.start }
+    }
+
+    func removeNap(_ id: UUID) { naps.removeAll { $0.id == id } }
+
+    func naps(on day: Date) -> [Nap] { naps.filter { $0.start.isSameDay(day) } }
+
+    func napMinutes(on day: Date) -> Int { naps(on: day).filter { $0.end != nil }.reduce(0) { $0 + $1.minutes } }
 
     // MARK: Hydration
 

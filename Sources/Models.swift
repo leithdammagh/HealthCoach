@@ -111,6 +111,16 @@ struct Workout: Codable, Identifiable {
     }
 }
 
+struct Nap: Codable, Identifiable {
+    var id = UUID()
+    var start: Date
+    var end: Date?
+    var plannedMin = 0
+    var detected = false
+
+    var minutes: Int { max(0, Int((end ?? Date()).timeIntervalSince(start) / 60)) }
+}
+
 // MARK: - Settings
 
 struct AppSettings: Codable {

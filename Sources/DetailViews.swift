@@ -131,6 +131,7 @@ struct SleepDetailView: View {
             if nights.isEmpty {
                 Text("No sleep has been downloaded yet. Enter your QWatch Pro account in the Bracelet tab, then sync.")
                     .foregroundStyle(.secondary)
+                NapSection()
             } else {
                 let n = nights[min(index, nights.count - 1)]
                 let hr = band.hr.filter { Double($0.key) >= n.start.timeIntervalSince1970 && Double($0.key) <= n.end.timeIntervalSince1970 }.map { $0.value }
@@ -156,6 +157,30 @@ struct SleepDetailView: View {
                     Text("Stages are the bracelet's estimate from movement and heart rate, not a lab measurement.")
                 }
 
+                let a = SleepAnalysis(night: n, band: band, store: store)
+                Section {
+                    HStack {
+                        Spacer()
+                        Ring(value: Double(a.score) / 100, text: "\(a.score)", label: "Sleep score", size: 120, line: 12)
+                        Spacer()
+                    }
+                    LabeledContent("Performance", value: "\(a.performance)%  ·  \(hoursText(n.asleepMinutes)) of 8h")
+                    LabeledContent("Efficiency", value: "\(a.efficiency)% of time in bed asleep")
+                    LabeledContent("Restorative sleep", value: "\(a.restorative)% deep + REM")
+                    LabeledContent("Consistency", value: a.consistency.map { "\($0)%  ·  bedtime varies ±\(a.bedtimeSpreadMin ?? 0) min" } ?? "needs 3 nights")
+                    LabeledContent("Sleep debt, 7 nights", value: hoursText(a.debtMin))
+                } header: { HStack { Text("Analysis"); CalculatedBadge() } } footer: {
+                    Text("Score: half duration, then efficiency, restorative share and bedtime regularity. Typical targets are 85% efficiency or more and 40 to 50% restorative sleep.")
+                }
+
+                Section {
+                    LabeledContent("Sleep needed", value: hoursText(a.needTonightMin))
+                    ForEach(a.needParts, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                    LabeledContent("In bed by", value: a.bedtimeTonight.timeText)
+                } header: { Text("Tonight") } footer: {
+                    Text("Worked back from your wake-up time in Settings, with 15 minutes to fall asleep.")
+                }
+
                 Section {
                     LabeledContent("Deep", value: "\(hoursText(n.minutes(stage: 3)))  ·  \(percent(n.minutes(stage: 3), n.asleepMinutes))")
                     LabeledContent("REM", value: "\(hoursText(n.minutes(stage: 4)))  ·  \(percent(n.minutes(stage: 4), n.asleepMinutes))")
@@ -171,6 +196,8 @@ struct SleepDetailView: View {
                     LabeledContent("Average HRV", value: hrv.isEmpty ? "–" : "\(hrv.reduce(0, +) / hrv.count) ms")
                 } header: { Text("During the night") }
 
+                NapSection()
+
                 Section {
                     TrendChart(data: band.week { day in band.night(endingOn: day).map { $0.asleepMinutes } }, color: .indigo)
                     Text("Minutes asleep per night, last 7 days.").font(.caption).foregroundStyle(.secondary)
@@ -180,6 +207,54 @@ struct SleepDetailView: View {
             }
         }
         .navigationTitle("Sleep")
+    }
+}
+
+struct NapSection: View {
+    @EnvironmentObject var band: BandData
+    @EnvironmentObject var store: Store
+
+    private func summary(_ nap: Nap) -> String {
+        guard let end = nap.end else { return "in progress" }
+        let hr = band.averageHR(from: nap.start, to: end).map { "  ·  avg \($0) bpm" } ?? ""
+        return "\(nap.start.timeText) to \(end.timeText)  ·  \(nap.minutes) min\(hr)"
+    }
+
+    var body: some View {
+        let today = Date()
+        let logged = store.naps(on: today)
+        let possible = band.possibleNaps(on: today).filter { p in
+            !logged.contains { $0.start < p.1 && ($0.end ?? Date()) > p.0 }
+        }
+        Section {
+            if let nap = store.activeNap {
+                LabeledContent("Napping since", value: nap.start.timeText)
+                Button("I'm awake: end nap") { store.endNap() }.tint(Color.orange)
+            } else {
+                Menu("I'm going to nap") {
+                    Button("20 minutes (power nap)") { store.startNap(plannedMin: 20) }
+                    Button("30 minutes") { store.startNap(plannedMin: 30) }
+                    Button("90 minutes (full cycle)") { store.startNap(plannedMin: 90) }
+                    Button("No alarm") { store.startNap(plannedMin: 0) }
+                }
+            }
+            ForEach(logged.filter { $0.end != nil }) { nap in
+                LabeledContent(nap.detected ? "Nap (detected)" : "Nap", value: summary(nap))
+                    .swipeActions { Button("Delete", role: .destructive) { store.removeNap(nap.id) } }
+            }
+            ForEach(Array(possible.enumerated()), id: \.offset) { _, p in
+                HStack {
+                    VStack(alignment: .leading) {
+                        HStack { Text("Possible nap"); EstimateBadge() }
+                        Text("\(p.0.timeText) to \(p.1.timeText)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Confirm") { store.addNap(start: p.0, end: p.1, detected: true) }.buttonStyle(.bordered)
+                }
+            }
+        } header: { Text("Naps today") } footer: {
+            Text("A timed nap sends an alert when it is up. Possible naps are detected after a sync from stretches of 30 minutes or more with no steps and a heart rate near your resting level. Sitting very still looks the same, so confirm them yourself. Confirmed naps reduce tonight's sleep need.")
+        }
     }
 }
 
@@ -272,6 +347,7 @@ struct HeartDetailView: View {
 
 struct StressDetailView: View {
     @EnvironmentObject var band: BandData
+    @EnvironmentObject var store: Store
     @State private var day = Date()
 
     private func advice(_ series: [(Date, Int)]) -> [String] {
@@ -313,6 +389,14 @@ struct StressDetailView: View {
                 TrendChart(data: band.week(band.averageStress), color: .teal)
                 Text("Average stress, last 7 days.").font(.caption).foregroundStyle(.secondary)
             } header: { Text("Trend") }
+
+            Section {
+                ForEach(StressInsights(band: band, store: store).lines, id: \.self) { line in
+                    Label(line, systemImage: "chart.line.uptrend.xyaxis").font(.subheadline)
+                }
+            } header: { Text("What your data shows, last 7 days") } footer: {
+                Text("These compare your own readings with your logged caffeine, sleep and training. They show associations, not proof of cause.")
+            }
 
             Advice(items: advice(series))
         }
@@ -361,6 +445,7 @@ struct HRVDetailView: View {
 
 struct SpO2DetailView: View {
     @EnvironmentObject var band: BandData
+    @EnvironmentObject var ble: BLEManager
     @State private var day = Date()
 
     var body: some View {
@@ -370,8 +455,19 @@ struct SpO2DetailView: View {
             Section {
                 DayPicker(day: $day)
                 if series.count > 1 { SeriesChart(data: band.samples(series), color: .cyan) }
-                else { Text("No blood-oxygen history for this day. It needs your QWatch Pro account in the Bracelet tab.").foregroundStyle(.secondary) }
+                else { Text("No hourly history for this day. History needs your QWatch Pro account in the Bracelet tab; a single reading is available below.").foregroundStyle(.secondary) }
             } footer: { Text("Hourly maximum recorded by the bracelet.") }
+            Section {
+                Button(ble.measuring ? "Measuring, keep your wrist still…" : "Measure blood oxygen now") { ble.measureSpO2() }
+                    .disabled(!ble.isBand || ble.measuring || ble.syncing)
+                if let v = ble.liveSpO2 { LabeledContent("Live reading", value: "\(v)%") }
+                if ble.measureFailed, !ble.measuring {
+                    Text("No reading. Tighten the band a little, rest your arm on a table and try again.").font(.caption).foregroundStyle(.orange)
+                }
+            } header: { Text("On demand") } footer: {
+                Text("Takes up to 45 seconds. This works without the QWatch account; only the hourly history needs it.")
+            }
+
             Section {
                 LabeledContent("Highest", value: values.max().map { "\($0)%" } ?? "–")
                 LabeledContent("Lowest hourly maximum", value: values.min().map { "\($0)%" } ?? "–")

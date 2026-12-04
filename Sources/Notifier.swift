@@ -108,6 +108,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
         }
 
+        // Timed nap: one alert when the planned time is up.
+        if let nap = store.activeNap, nap.plannedMin > 0 {
+            items.append((nap.start.addingTimeInterval(Double(nap.plannedMin) * 60), "Nap time is up",
+                          "Your \(nap.plannedMin)-minute nap is over. Open the app to end it.", nil))
+        }
+
         center.removeAllPendingNotificationRequests()
         // iOS keeps at most 64 pending notifications; the soonest ones win.
         for item in items.filter({ $0.0 > now }).sorted(by: { $0.0 < $1.0 }).prefix(60) {

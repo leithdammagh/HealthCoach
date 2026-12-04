@@ -26,6 +26,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var syncText = ""
     @Published var measuring = false
     @Published var liveHR: Int?
+    @Published var liveSpO2: Int?
+    @Published var measureFailed = false
 
     private var central: CBCentralManager?
     private var rxChar: CBCharacteristic?
@@ -45,6 +47,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var bcBuffer: [UInt8] = []
     private var bcFrames: [(UInt8, [UInt8])] = []
     private var liveSamples: [Int] = []
+    private var measureKind: UInt8 = 1
     private var syncedThisConnection = false
 
     private let defaults = UserDefaults.standard
@@ -270,28 +273,39 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         sync()
     }
 
-    /// One on-demand heart-rate reading (median of up to 6 samples, 30 s limit).
-    func measureHeartRate() {
+    /// One on-demand reading (median of up to 6 samples, 45 s limit).
+    /// Kind 1 is heart rate, kind 3 is blood oxygen.
+    func measure(kind: UInt8) {
         guard isBand, !syncing, !measuring else { return }
         measuring = true
+        measureKind = kind
         liveSamples = []
         let gen = generation
-        write(H59.packet(H59.cmdRealtime, [1, 1]), to: rxChar)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+        write(H59.packet(H59.cmdRealtime, [kind, 1]), to: rxChar)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
             if gen == self.generation, self.measuring { self.finishMeasure() }
         }
     }
 
+    func measureHeartRate() { measure(kind: 1) }
+    func measureSpO2() { measure(kind: 3) }
+
     private func finishMeasure() {
-        write(H59.packet(H59.cmdRealtimeStop, [1, 0, 0]), to: rxChar)
+        write(H59.packet(H59.cmdRealtimeStop, [measureKind, 0, 0]), to: rxChar)
         measuring = false
         let sorted = liveSamples.sorted()
-        if !sorted.isEmpty {
-            let bpm = sorted[sorted.count / 2]
-            liveHR = bpm
-            BandData.shared.hr[Int(Date().timeIntervalSince1970)] = bpm
-            BandData.shared.save()
+        guard !sorted.isEmpty else { measureFailed = true; return }
+        measureFailed = false
+        let value = sorted[sorted.count / 2]
+        let key = Int(Date().timeIntervalSince1970)
+        if measureKind == 3 {
+            liveSpO2 = value
+            BandData.shared.spo2[key] = value
+        } else {
+            liveHR = value
+            BandData.shared.hr[key] = value
         }
+        BandData.shared.save()
     }
 
     // MARK: CBCentralManagerDelegate
@@ -391,7 +405,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if characteristic.uuid == txChar?.uuid {
             note("< \(Self.hex(data))")
             if bytes.first == H59.cmdRealtime {
-                if measuring, bytes.count >= 4, bytes[1] == 1 {
+                if measuring, bytes.count >= 4, bytes[1] == measureKind {
                     if bytes[2] != 0 {
                         finishMeasure()
                     } else if bytes[3] > 0 {
