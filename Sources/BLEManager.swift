@@ -115,7 +115,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         switch central.state {
         case .poweredOn: stateText = "Bluetooth on"
         case .poweredOff: stateText = "Bluetooth is off"
-        case .unauthorized: stateText = "Bluetooth permission denied (Settings > Health Coach)"
+        case .unauthorized: stateText = "Bluetooth permission denied (Settings > Leith Bracelet)"
         case .unsupported: stateText = "Bluetooth LE not supported"
         default: stateText = "Bluetooth starting…"
         }

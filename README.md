@@ -1,4 +1,4 @@
-# Health Coach (v0.1)
+# Leith Bracelet (v0.3)
 
 Personal iPhone app: hydration, caffeine, creatine and training fuelling, plus a
 read-only Bluetooth inspector for the ViiV GX17 bracelet.

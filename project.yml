@@ -11,11 +11,11 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Health Coach
-        CFBundleShortVersionString: "0.2"
-        CFBundleVersion: "2"
+        CFBundleDisplayName: Leith Bracelet
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
-        NSBluetoothAlwaysUsageDescription: Health Coach connects to your bracelet to read its health data.
+        NSBluetoothAlwaysUsageDescription: Leith Bracelet connects to your bracelet to read its health data.
         UIBackgroundModes: [bluetooth-central]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
