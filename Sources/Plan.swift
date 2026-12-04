@@ -62,12 +62,13 @@ struct Plan {
             bedtimeLearned = false
         }
         if bedtime < now.dayStart.addingTimeInterval(12 * 3600) { bedtime = bedtime.addingDays(1) }
+        let bed = bedtime
 
         // Latest coffee: keep estimated active caffeine at bedtime under 50 mg, and
         // never closer than 6 hours to bed whatever the model says.
         let h = max(1, s.caffeineHalfLifeH)
         let already = store.drinks.reduce(0.0) { total, d in
-            let hours = bedtime.timeIntervalSince(d.date) / 3600
+            let hours = bed.timeIntervalSince(d.date) / 3600
             guard d.caffeineMg > 0, hours >= 0, hours < 48 else { return total }
             return total + Double(d.caffeineMg) * pow(0.5, hours / h)
         }
@@ -81,8 +82,8 @@ struct Plan {
             lastCoffeeNote = "What you already logged leaves about \(Int(already)) mg active at bedtime, so no more caffeine today."
         } else {
             let hoursBefore = max(6, cup <= room ? 0 : h * log2(cup / room))
-            lastCoffee = bedtime.addingTimeInterval(-hoursBefore * 3600)
-            lastCoffeeNote = "For one more regular coffee (95 mg), with a \(String(format: "%g", h)) h half-life and bedtime at \(bedtime.timeText)."
+            lastCoffee = bed.addingTimeInterval(-hoursBefore * 3600)
+            lastCoffeeNote = "For one more regular coffee (95 mg), with a \(String(format: "%g", h)) h half-life and bedtime at \(bed.timeText)."
         }
 
         // Creatine: 0.05 g per kg, kept within the standard 3 to 5 g maintenance range.
