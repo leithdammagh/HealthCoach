@@ -12,6 +12,8 @@ struct HealthCoachApp: App {
     init() {
         Notifier.shared.setup()
         Background.register()
+        // Also at launch, so a background relaunch by iOS (no screen shown) reconnects.
+        BLEManager.shared.startIfPaired()
     }
 
     var body: some Scene {
