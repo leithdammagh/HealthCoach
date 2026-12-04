@@ -148,9 +148,13 @@ final class Store: ObservableObject {
 
     /// Best previous set for an exercise, by estimated one-rep maximum.
     func bestLift(_ name: String, before date: Date) -> Lift? {
-        workouts.filter { $0.start < date }.flatMap { $0.lifts ?? [] }
-            .filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-            .max { $0.oneRepMax < $1.oneRepMax }
+        var best: Lift?
+        for w in workouts where w.start < date {
+            for lift in w.lifts ?? [] where lift.name.caseInsensitiveCompare(name) == .orderedSame {
+                if best == nil || lift.oneRepMax > (best?.oneRepMax ?? 0) { best = lift }
+            }
+        }
+        return best
     }
 
     // MARK: Naps
