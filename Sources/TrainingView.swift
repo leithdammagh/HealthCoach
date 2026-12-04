@@ -5,7 +5,7 @@ struct TrainingView: View {
     @State private var showAdd = false
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 if store.workouts.isEmpty {
                     Text("Plan a session to get hydration, fuelling and creatine reminders around it.")

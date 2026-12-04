@@ -375,6 +375,7 @@ struct TodayView: View {
 struct ProfileView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var band: BandData
+    var extra: AnyView? = nil
 
     var body: some View {
         let score = DayScore(store: store, band: band)
@@ -421,6 +422,8 @@ struct ProfileView: View {
             Section {
                 NavigationLink("My plan: water, coffee, creatine, sleep") { PlanView() }
             }
+
+            if let extra { extra }
 
             Section {
                 LabeledContent("Resting heart rate", value: band.baseline(before: Date(), band.restingHR).map { "\(Int($0.value)) bpm" } ?? "needs 3 days")

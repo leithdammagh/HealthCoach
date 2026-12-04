@@ -10,6 +10,8 @@ enum H59 {
     static let bcWrite = "DE5BF72A-D711-4E47-AF26-65E3012A5DC7"   // sleep / SpO2 channel
     static let bcNotify = "DE5BF729-D711-4E47-AF26-65E3012A5DC7"
 
+    static let cmdSetTime: UInt8 = 1
+    static let cmdHeartRateLog: UInt8 = 22
     static let cmdBattery: UInt8 = 3
     static let cmdHeartRate: UInt8 = 21
     static let cmdStress: UInt8 = 55
@@ -60,6 +62,15 @@ enum H59 {
         let mid = Date().addingDays(-day).dayStart
         let value = UInt32(Int(mid.timeIntervalSince1970) + TimeZone.current.secondsFromGMT(for: mid))
         return [UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF), UInt8((value >> 16) & 0xFF), UInt8((value >> 24) & 0xFF)]
+    }
+
+    private static func toBCD(_ v: Int) -> UInt8 { UInt8(((v / 10) << 4) | (v % 10)) }
+
+    /// Payload for the set-clock command: local date and time in BCD.
+    static func clockPayload(_ date: Date = Date()) -> [UInt8] {
+        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return [toBCD((c.year ?? 2000) % 100), toBCD(c.month ?? 1), toBCD(c.day ?? 1),
+                toBCD(c.hour ?? 0), toBCD(c.minute ?? 0), toBCD(c.second ?? 0), 1]
     }
 
     static func bcd(_ b: UInt8) -> Int { Int((b >> 4) & 15) * 10 + Int(b & 15) }

@@ -21,7 +21,7 @@ struct HydrationView: View {
 
     var body: some View {
         let today = Date()
-        NavigationStack {
+        Group {
             List {
                 Section {
                     BottleCard()

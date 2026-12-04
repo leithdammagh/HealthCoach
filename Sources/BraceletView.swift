@@ -6,7 +6,7 @@ struct BraceletView: View {
     @EnvironmentObject var band: BandData
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 Section {
                     Text(ble.stateText)
@@ -20,7 +20,7 @@ struct BraceletView: View {
                         }
                     }
                 } header: { Text("Status") } footer: {
-                    Text("The app only requests data; it never changes settings on the bracelet. Disconnect also makes the app forget the bracelet.")
+                    Text("Disconnect also makes the app forget the bracelet.")
                 }
 
                 if ble.isBand {
@@ -38,12 +38,20 @@ struct BraceletView: View {
                     } header: { Text("H59 bracelet") }
 
                     Section {
-                        TextField("QWatch Pro account email", text: Binding(get: { ble.account }, set: { ble.account = $0 }))
+                        LabeledContent("Bracelet clock", value: "set on every sync")
+                        Button(ble.heartRateLoggingSet ? "24/7 heart-rate recording: on" : "Turn on 24/7 heart-rate recording") { ble.enableHeartRateLogging() }
+                            .disabled(ble.syncing || ble.measuring)
+                    } header: { Text("Running without QWatch Pro") } footer: {
+                        Text("This app now keeps the bracelet's clock right and can keep heart rate recording every 5 minutes, the two jobs QWatch Pro did in the background. Stress, HRV and blood-oxygen monitoring keep the settings they already have on the bracelet. Do not tap Détacher in QWatch Pro: unpairing there may reset the bracelet.")
+                    }
+
+                    Section {
+                        TextField("Bracelet account email", text: Binding(get: { ble.account }, set: { ble.account = $0 }))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.emailAddress)
                     } header: { Text("Sleep and blood oxygen") } footer: {
-                        Text("The bracelet only releases sleep stages and SpO2 history after a sign-in message carrying the account name used in QWatch Pro. Only the part before the @ is sent, to the bracelet, never to the internet. No password is needed.")
+                        Text("The bracelet only releases sleep stages and SpO2 history after a sign-in message carrying the account name it was first registered with (the email you used in QWatch Pro). Only the part before the @ is sent, to the bracelet, never to the internet. No password is needed.")
                     }
                 }
 

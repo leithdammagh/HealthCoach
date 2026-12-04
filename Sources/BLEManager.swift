@@ -10,8 +10,8 @@ struct FoundDevice: Identifiable {
 }
 
 /// Bluetooth link to the bracelet: scan, connect, GATT inspection, and data sync
-/// using the H59 protocol. It only sends read requests (battery, history,
-/// live heart rate); it never changes settings on the bracelet.
+/// using the H59 protocol. Besides reading data it sets the bracelet's clock
+/// on each sync and can switch on continuous heart-rate recording.
 final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     @Published var stateText = "Bluetooth not started"
     @Published var scanning = false
@@ -224,6 +224,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         syncText = "Syncing…"
         let data = BandData.shared
 
+        // Keep the bracelet's clock right, as its own app would; history is stamped with it.
+        uart(H59.cmdSetTime, H59.clockPayload(), wait: 1.0) { _ in }
         uart(H59.cmdBattery, wait: 1.2) { packets in
             if let p = packets.last, p.count >= 3 {
                 data.battery = Int(p[1])
@@ -266,6 +268,16 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }))
         pump()
     }
+
+    /// Turns on round-the-clock heart-rate recording, one reading every 5 minutes.
+    func enableHeartRateLogging() {
+        guard isBand, !syncing, !measuring else { return }
+        write(H59.packet(H59.cmdHeartRateLog, [2, 1, 5]), to: rxChar)
+        defaults.set(true, forKey: "hrLoggingSet")
+        objectWillChange.send()
+    }
+
+    var heartRateLoggingSet: Bool { defaults.bool(forKey: "hrLoggingSet") }
 
     /// Syncs when the app comes to the front and the last sync is over 10 minutes old.
     func syncIfStale() {

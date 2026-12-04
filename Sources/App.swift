@@ -12,11 +12,11 @@ struct HealthCoachApp: App {
     var body: some Scene {
         WindowGroup {
             TabView {
-                TodayView().tabItem { Label("Today", systemImage: "heart.text.square.fill") }
-                HydrationView().tabItem { Label("Hydration", systemImage: "drop.fill") }
-                CaffeineView().tabItem { Label("Caffeine", systemImage: "cup.and.saucer.fill") }
-                TrainingView().tabItem { Label("Training", systemImage: "figure.run") }
-                BraceletView().tabItem { Label("Bracelet", systemImage: "dot.radiowaves.left.and.right") }
+                TodayView().tabItem { Label("Today", systemImage: "house.fill") }
+                NavigationStack { SleepDetailView() }.tabItem { Label("Sleep", systemImage: "moon.stars.fill") }
+                NavigationStack { InsightsView() }.tabItem { Label("Insights", systemImage: "chart.line.uptrend.xyaxis") }
+                NavigationStack { LogView() }.tabItem { Label("Log", systemImage: "plus.circle.fill") }
+                NavigationStack { MeView() }.tabItem { Label("Me", systemImage: "person.crop.circle.fill") }
             }
             .environmentObject(store)
             .environmentObject(ble)

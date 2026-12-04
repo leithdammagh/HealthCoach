@@ -30,7 +30,7 @@ struct CaffeineView: View {
     var body: some View {
         let now = Date()
         let bed = store.bedtime(on: now)
-        NavigationStack {
+        Group {
             List {
                 Section {
                     HStack {
