@@ -14,9 +14,9 @@ struct HealthCoachApp: App {
             TabView {
                 TodayView().tabItem { Label("Today", systemImage: "house.fill") }
                 NavigationStack { SleepDetailView() }.tabItem { Label("Sleep", systemImage: "moon.stars.fill") }
+                NavigationStack { TrainingView() }.tabItem { Label("Training", systemImage: "figure.run") }
                 NavigationStack { InsightsView() }.tabItem { Label("Coach", systemImage: "sparkles") }
                 NavigationStack { LogView() }.tabItem { Label("Log", systemImage: "plus.circle.fill") }
-                NavigationStack { MeView() }.tabItem { Label("Me", systemImage: "person.crop.circle.fill") }
             }
             .environmentObject(store)
             .environmentObject(ble)

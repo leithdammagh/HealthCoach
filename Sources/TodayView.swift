@@ -333,7 +333,7 @@ struct TodayView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    NavigationLink { ProfileView() } label: { ProfileHeader() }.buttonStyle(.plain)
+                    NavigationLink { MeView() } label: { ProfileHeader() }.buttonStyle(.plain)
                     ActionsCard()
                     balanceCard
                     if band.hasData {
@@ -364,7 +364,10 @@ struct TodayView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    HStack {
+                        NavigationLink { BraceletView() } label: { Image(systemName: "dot.radiowaves.left.and.right") }
+                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    }
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }

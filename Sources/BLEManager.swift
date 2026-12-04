@@ -248,8 +248,10 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             }
         }
         let name = account.split(separator: "@").first.map(String.init) ?? ""
-        if bcWriteChar != nil, !name.isEmpty {
-            bc(H59.bcLogin, H59.loginBody(account: name), wait: 0.5) { _ in }
+        if bcWriteChar != nil {
+            // The sign-in is only sent when an account name is set; without one the
+            // requests are still tried in case this firmware answers anyway.
+            if !name.isEmpty { bc(H59.bcLogin, H59.loginBody(account: name), wait: 0.5) { _ in } }
             bc(H59.bcInit, wait: 0.5) { _ in }
             bc(H59.bcSleep, [0xFF, 0x01], wait: 4) { body in
                 data.mergeNights(H59.parseSleep(body))

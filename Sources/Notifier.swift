@@ -19,10 +19,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let bottle = Store.shared.settings.bottleMl > 0
         let w1 = UNNotificationAction(identifier: "W250", title: bottle ? "I drank a quarter bottle" : "I drank 250 ml", options: [])
         let w2 = UNNotificationAction(identifier: "W500", title: bottle ? "I drank half a bottle" : "I drank 500 ml", options: [])
-        let wLater = UNNotificationAction(identifier: "WLATER", title: "Not now, remind me in 30 min", options: [])
+        let wLater = UNNotificationAction(identifier: "WLATER", title: "Not now, remind me in 45 min", options: [])
         let taken = UNNotificationAction(identifier: "TAKEN", title: "Taken", options: [])
         let cLater = UNNotificationAction(identifier: "CLATER", title: "Not yet, remind me in 1 hour", options: [])
+        let lLater = UNNotificationAction(identifier: "LLATER", title: "Remind me in 1 hour", options: [])
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: "LOG", actions: [lLater], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "WATER", actions: [w1, w2, wLater], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "CREATINE", actions: [taken, cLater], intentIdentifiers: [], options: []),
         ])
@@ -111,6 +113,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 if let w = store.workouts(on: day).filter({ $0.durationMin > 0 }).max(by: { $0.end < $1.end }) {
                     t = w.end.addingTimeInterval(10 * 60)
                 }
+                if offset == 0, let z = snooze("creatineSnooze"), t < z { continue }
                 items.append((t, "Time for your creatine", "Take your \(String(format: "%g", s.creatineGrams)) g with a glass of water, then tap Taken.", "CREATINE"))
             }
         }
@@ -124,14 +127,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                     : "Bedtime is in \(s.caffeineCutoffH) hours. Switch to water or decaf."
                 items.append((store.caffeineCutoff(on: day), "Caffeine cutoff", body, nil))
                 items.append((store.bedtime(on: day).addingTimeInterval(-2 * 3600), "Anything to log?",
-                              "Coffees, water or training you have not entered yet? Add them with the time you had them so tonight's sleep analysis is right.", nil))
+                              "Coffees, water or training you have not entered yet? Add them with the time you had them so tonight's sleep analysis is right.", "LOG"))
             }
+        }
+
+        if let z = snooze("logSnooze") {
+            items.append((z, "Anything to log?", "Coffees, water or training you have not entered yet? Add them with the time you had them.", "LOG"))
         }
 
         // Timed nap: one alert when the planned time is up.
         if let nap = store.activeNap, nap.plannedMin > 0 {
             items.append((nap.start.addingTimeInterval(Double(nap.plannedMin) * 60), "Nap time is up",
                           "Your \(nap.plannedMin)-minute nap is over. Open the app to end it.", nil))
+        }
+
+        if let z = snooze("waterSnooze") {
+            items.removeAll { $0.3 == "WATER" && $0.0 < z }
         }
 
         center.removeAllPendingNotificationRequests()
@@ -162,21 +173,25 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let action = response.actionIdentifier
         DispatchQueue.main.async {
             let store = Store.shared
+            let now = Date().timeIntervalSince1970
             switch action {
             case "W250":
                 if store.settings.bottleMl > 0 { store.drinkBottle(fraction: 0.25) } else { store.addDrink(kind: .water, ml: 250) }
             case "W500":
                 if store.settings.bottleMl > 0 { store.drinkBottle(fraction: 0.5) } else { store.addDrink(kind: .water, ml: 500) }
             case "WLATER":
-                self.defaults.set(Date().addingTimeInterval(30 * 60).timeIntervalSince1970, forKey: "waterSnooze")
-                self.reschedule()
+                self.defaults.set(now + 45 * 60, forKey: "waterSnooze")
             case "TAKEN":
                 store.markCreatineTaken()
             case "CLATER":
-                self.defaults.set(Date().addingTimeInterval(3600).timeIntervalSince1970, forKey: "creatineSnooze")
-                self.reschedule()
+                self.defaults.set(now + 3600, forKey: "creatineSnooze")
+            case "LLATER":
+                self.defaults.set(now + 3600, forKey: "logSnooze")
             default: break
             }
+            // Rebuild right away: iOS may suspend the app as soon as this handler
+            // returns, so a delayed rebuild would leave the old schedule in place.
+            self.rebuild()
             completionHandler()
         }
     }

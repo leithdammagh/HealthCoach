@@ -111,9 +111,7 @@ struct LogView: View {
             } else {
                 Text("No session planned.").font(.subheadline).foregroundStyle(.secondary)
             }
-            NavigationLink { TrainingView() } label: {
-                Label("Plan or log football, gym, padel, a run or a walk", systemImage: "chevron.right").font(.subheadline.bold())
-            }
+            Footnote("Start, plan and review sessions in the Training tab.")
         }
     }
 
