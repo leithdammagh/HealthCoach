@@ -3,11 +3,16 @@ import SwiftUI
 @main
 struct HealthCoachApp: App {
     @StateObject private var store = Store.shared
-    @StateObject private var ble = BLEManager()
+    @StateObject private var ble = BLEManager.shared
     @StateObject private var band = BandData.shared
     @Environment(\.scenePhase) private var scenePhase
 
-    init() { Notifier.shared.setup() }
+    @AppStorage("onboarded") private var onboarded = false
+
+    init() {
+        Notifier.shared.setup()
+        Background.register()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -22,6 +27,9 @@ struct HealthCoachApp: App {
             .environmentObject(ble)
             .environmentObject(band)
             .preferredColorScheme(.dark)
+            .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { if !$0 { onboarded = true } })) {
+                OnboardingView { onboarded = true }.environmentObject(store).preferredColorScheme(.dark)
+            }
             .tint(Theme.accent)
             .onAppear {
                 Notifier.shared.requestPermission()
@@ -32,6 +40,7 @@ struct HealthCoachApp: App {
                     ble.autoConnect()
                     ble.syncIfStale()
                 }
+                if phase == .background { Background.schedule() }
             }
         }
     }

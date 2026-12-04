@@ -653,6 +653,15 @@ struct InsightsView: View {
         }
     }
 
+    private func shortcut(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.accent)
+            Text(title).font(.caption.bold())
+        }
+        .frame(maxWidth: .infinity, minHeight: 68)
+        .panel(radius: 16)
+    }
+
     private var goalsCard: some View {
         let goals = Goals(store: store, band: band)
         return Card(title: "Your personal goals", symbol: "target") {
@@ -697,6 +706,13 @@ struct InsightsView: View {
         let insights = Insights(store: store, band: band)
         let balance = Balance(store: store, band: band)
         Screen("Coach") {
+            HStack(spacing: 10) {
+                NavigationLink { AICoachView() } label: { shortcut("Ask AI", "sparkles") }
+                NavigationLink { WeeklyView() } label: { shortcut("Week", "calendar") }
+                NavigationLink { BreathingView() } label: { shortcut("Breathe", "wind") }
+            }
+            .buttonStyle(.plain)
+            StrainCard()
             ActionsCard(limit: 12)
             goalsCard
             pillars(balance)

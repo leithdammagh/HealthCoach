@@ -11,6 +11,9 @@ final class Store: ObservableObject {
     @Published var naps: [Nap] = [] { didSet { save() } }
     @Published var checkins: [String: CheckIn] = [:] { didSet { save() } }
     @Published var actionsDone: [String: [String]] = [:] { didSet { save() } }
+    @Published var habits: [String: [String]] = [:] { didSet { save() } }
+    @Published var weights: [String: Double] = [:] { didSet { save() } }
+    @Published var routines: [Routine] = [] { didSet { save() } }
 
     private struct Snapshot: Codable {
         var drinks: [DrinkEntry]
@@ -20,6 +23,9 @@ final class Store: ObservableObject {
         var naps: [Nap]?
         var checkins: [String: CheckIn]?
         var actionsDone: [String: [String]]?
+        var habits: [String: [String]]?
+        var weights: [String: Double]?
+        var routines: [Routine]?
     }
 
     var fileURL: URL {
@@ -27,7 +33,14 @@ final class Store: ObservableObject {
             .appendingPathComponent("healthcoach.json")
     }
 
-    private init() {
+    private var loading = false
+
+    private init() { load() }
+
+    /// Reads the saved file; also used after restoring a backup.
+    func load() {
+        loading = true
+        defer { loading = false }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let data = try? Data(contentsOf: fileURL),
@@ -39,14 +52,19 @@ final class Store: ObservableObject {
             naps = snap.naps ?? []
             checkins = snap.checkins ?? [:]
             actionsDone = snap.actionsDone ?? [:]
+            habits = snap.habits ?? [:]
+            weights = snap.weights ?? [:]
+            routines = snap.routines ?? []
         }
     }
 
     private func save() {
+        if loading { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
-        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps, checkins: checkins, actionsDone: actionsDone)
+        let snap = Snapshot(drinks: drinks, workouts: workouts, creatine: creatine, settings: settings, naps: naps, checkins: checkins, actionsDone: actionsDone,
+                            habits: habits, weights: weights, routines: routines)
         if let data = try? encoder.encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -102,6 +120,24 @@ final class Store: ObservableObject {
         if let energy { c.energy = energy }
         if let mood { c.mood = mood }
         checkins[dayKey(Date())] = c
+    }
+
+    // MARK: Journal and weight
+
+    /// A day counts as answered once any habit, or "none", has been recorded for it.
+    func journalAnswered(_ day: Date) -> Bool { habits[dayKey(day)] != nil }
+
+    func hasHabit(_ habit: String, on day: Date) -> Bool { habits[dayKey(day)]?.contains(habit) ?? false }
+
+    func toggleHabit(_ habit: String, on day: Date) {
+        var list = habits[dayKey(day)] ?? []
+        if let i = list.firstIndex(of: habit) { list.remove(at: i) } else { list.append(habit) }
+        habits[dayKey(day)] = list
+    }
+
+    func setWeight(_ kg: Double, on day: Date = Date()) {
+        weights[dayKey(day)] = kg
+        settings.weightKg = kg
     }
 
     // MARK: Coach actions

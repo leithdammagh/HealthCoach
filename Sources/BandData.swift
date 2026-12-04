@@ -66,7 +66,9 @@ final class BandData: ObservableObject {
             .appendingPathComponent("band.json")
     }
 
-    private init() {
+    private init() { load() }
+
+    func load() {
         if let data = try? Data(contentsOf: fileURL),
            let s = try? JSONDecoder().decode(Snapshot.self, from: data) {
             hr = s.hr; stress = s.stress; hrv = s.hrv; spo2 = s.spo2

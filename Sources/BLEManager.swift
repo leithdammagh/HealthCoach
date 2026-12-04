@@ -13,6 +13,7 @@ struct FoundDevice: Identifiable {
 /// using the H59 protocol. Besides reading data it sets the bracelet's clock
 /// on each sync and can switch on continuous heart-rate recording.
 final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    static let shared = BLEManager()
     @Published var stateText = "Bluetooth not started"
     @Published var scanning = false
     @Published var found: [FoundDevice] = []
@@ -64,7 +65,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     // MARK: Lifecycle
 
     func start() {
-        if central == nil { central = CBCentralManager(delegate: self, queue: .main) }
+        // The restore identifier lets iOS relaunch the app in the background when the
+        // bracelet reconnects or sends data.
+        if central == nil {
+            central = CBCentralManager(delegate: self, queue: .main,
+                                       options: [CBCentralManagerOptionRestoreIdentifierKey: "leith-bracelet-central"])
+        }
     }
 
     /// Called at launch: only touches Bluetooth once a bracelet has been paired in the app.
@@ -267,6 +273,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             data.save()
             self.syncing = false
             self.syncText = "Synced at \(Date().timeText)"
+            Alerts.evaluate()
         }))
         pump()
     }
@@ -328,11 +335,24 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         switch central.state {
         case .poweredOn:
             stateText = "Bluetooth on"
-            autoConnect()
+            if let p = connected {
+                // Restored by iOS after a background relaunch.
+                if p.state == .connected { p.discoverServices(nil) } else { central.connect(p, options: nil) }
+            } else {
+                autoConnect()
+            }
         case .poweredOff: stateText = "Bluetooth is off"
         case .unauthorized: stateText = "Bluetooth permission denied (Settings > Leith Bracelet)"
         case .unsupported: stateText = "Bluetooth LE not supported"
         default: stateText = "Bluetooth starting…"
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral], let p = restored.first {
+            p.delegate = self
+            connected = p
+            connectionText = "Reconnecting to bracelet…"
         }
     }
 

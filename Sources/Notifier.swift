@@ -135,6 +135,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             items.append((z, "Anything to log?", "Coffees, water or training you have not entered yet? Add them with the time you had them.", "LOG"))
         }
 
+        // Weekly report, Sunday evening.
+        for offset in 0...7 {
+            let day = now.addingDays(offset)
+            if Calendar.current.component(.weekday, from: day) == 1 {
+                items.append((day.at(minutes: 19 * 60), "Your weekly report is ready",
+                              "See how your sleep, stress and training moved this week, and your three goals for next week.", nil))
+            }
+        }
+
+        // Gym rest timer.
+        let rest = defaults.double(forKey: "restEnd")
+        if rest > now.timeIntervalSince1970 {
+            items.append((Date(timeIntervalSince1970: rest), "Rest over", "Time for your next set.", nil))
+        }
+
         // Timed nap: one alert when the planned time is up.
         if let nap = store.activeNap, nap.plannedMin > 0 {
             items.append((nap.start.addingTimeInterval(Double(nap.plannedMin) * 60), "Nap time is up",

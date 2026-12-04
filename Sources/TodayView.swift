@@ -379,6 +379,7 @@ struct ProfileView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var band: BandData
     var extra: AnyView? = nil
+    var backup = false
 
     var body: some View {
         let score = DayScore(store: store, band: band)
@@ -427,6 +428,7 @@ struct ProfileView: View {
             }
 
             if let extra { extra }
+            if backup { BackupSection() }
 
             Section {
                 LabeledContent("Resting heart rate", value: band.baseline(before: Date(), band.restingHR).map { "\(Int($0.value)) bpm" } ?? "needs 3 days")

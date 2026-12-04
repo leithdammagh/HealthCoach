@@ -95,12 +95,28 @@ struct CheckIn: Codable {
     var mood = 0
 }
 
+struct GymSet: Codable, Identifiable {
+    var id = UUID()
+    var kg: Double
+    var reps: Int
+    var oneRepMax: Double { reps <= 1 ? kg : kg * (1 + Double(reps) / 30) }
+}
+
+struct Routine: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var focus: [String]
+    var exercises: [String]
+}
+
+/// kg and reps hold the best set; setList holds every set when logged one by one.
 struct Lift: Codable, Identifiable {
     var id = UUID()
     var name: String
     var kg: Double
     var reps: Int
     var sets: Int
+    var setList: [GymSet]?
 
     /// ESTIMATE of the one-rep maximum (Epley formula).
     var oneRepMax: Double { reps <= 1 ? kg : kg * (1 + Double(reps) / 30) }

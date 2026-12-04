@@ -131,6 +131,11 @@ struct Insights {
                 "On your earlier bedtimes you average \($0) min of deep sleep, against \($1) min on later ones."
             })
         }
+        for habit in Journal.habits {
+            let answered = deep.filter { store.journalAnswered(prev($0.day)) }
+            let rows = answered.map { (store.hasHabit(habit, on: prev($0.day)), $0.value) }
+            out.append(Self.compare(rows) { "After days with \(habit.lowercased()) you average \($0) min of deep sleep, against \($1) min otherwise." })
+        }
         sleep = out.compactMap { $0 }.sorted { $0.size > $1.size }
 
         // Stress, against the same day.
@@ -147,6 +152,11 @@ struct Insights {
         out.append(Self.compare(stressRows.map { (active($0.0), $0.1) }) {
             "On days with 8,000 steps or more your stress averages \($0), against \($1) on quieter days."
         })
+        for habit in Journal.habits {
+            let answered = stressRows.filter { store.journalAnswered($0.0) }
+            let rows = answered.map { (store.hasHabit(habit, on: $0.0), $0.1) }
+            out.append(Self.compare(rows) { "On days with \(habit.lowercased()) your stress averages \($0), against \($1) otherwise." })
+        }
         stress = out.compactMap { $0 }.sorted { $0.size > $1.size }
 
         // Energy check-in (shown as a score out of 100), against the same day.
@@ -163,6 +173,11 @@ struct Insights {
         out.append(Self.compare(energyRows.map { (store.napMinutes(on: $0.0) > 0, $0.1) }) {
             "On days with a nap you rate your energy \($0), against \($1) without one."
         })
+        for habit in Journal.habits {
+            let answered = energyRows.filter { store.journalAnswered($0.0) }
+            let rows = answered.map { (store.hasHabit(habit, on: $0.0), $0.1) }
+            out.append(Self.compare(rows) { "On days with \(habit.lowercased()) you rate your energy \($0) out of 100, against \($1) otherwise." })
+        }
         energy = out.compactMap { $0 }.sorted { $0.size > $1.size }
     }
 }

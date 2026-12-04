@@ -120,6 +120,8 @@ struct LogView: View {
             water
             caffeine
             creatine
+            JournalCard()
+            WeightCard()
             training
             NapCard()
         }
@@ -142,7 +144,7 @@ struct MeView: View {
                 }
                 Button("Reminders and settings") { showSettings = true }
             } header: { Text("Device and app") }
-        ))
+        ), backup: true)
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
 }
