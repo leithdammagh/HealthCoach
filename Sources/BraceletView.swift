@@ -3,6 +3,7 @@ import CoreBluetooth
 
 struct BraceletView: View {
     @EnvironmentObject var ble: BLEManager
+    @EnvironmentObject var band: BandData
 
     var body: some View {
         NavigationStack {
@@ -19,7 +20,31 @@ struct BraceletView: View {
                         }
                     }
                 } header: { Text("Status") } footer: {
-                    Text("This screen only reads. If the bracelet does not appear, force-quit QWatch Pro and scan again.")
+                    Text("The app only requests data; it never changes settings on the bracelet. Disconnect also makes the app forget the bracelet.")
+                }
+
+                if ble.isBand {
+                    Section {
+                        LabeledContent("Battery", value: band.battery.map { "\($0)%" + (band.charging ? " (charging)" : "") } ?? "–")
+                        LabeledContent("Last sync", value: band.lastSync.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "never")
+                        if ble.syncing {
+                            HStack { ProgressView(); Text("Syncing, about 30 seconds…") }
+                        } else {
+                            Button("Sync now") { ble.sync() }
+                        }
+                        Button(ble.measuring ? "Measuring, keep still…" : "Measure heart rate now") { ble.measureHeartRate() }
+                            .disabled(ble.measuring || ble.syncing)
+                        if let bpm = ble.liveHR { LabeledContent("Live heart rate", value: "\(bpm) bpm") }
+                    } header: { Text("H59 bracelet") }
+
+                    Section {
+                        TextField("QWatch Pro account email", text: Binding(get: { ble.account }, set: { ble.account = $0 }))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.emailAddress)
+                    } header: { Text("Sleep and blood oxygen") } footer: {
+                        Text("The bracelet only releases sleep stages and SpO2 history after a sign-in message carrying the account name used in QWatch Pro. Only the part before the @ is sent, to the bracelet, never to the internet. No password is needed.")
+                    }
                 }
 
                 if ble.connected == nil {
@@ -58,7 +83,7 @@ struct BraceletView: View {
                         ForEach(Array(ble.log.prefix(100).enumerated()), id: \.offset) { _, line in
                             Text(line).font(.caption2.monospaced())
                         }
-                    } header: { Text("Raw notifications") }
+                    } header: { Text("Raw packets") }
                 }
             }
             .navigationTitle("Bracelet")

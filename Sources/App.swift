@@ -4,6 +4,8 @@ import SwiftUI
 struct HealthCoachApp: App {
     @StateObject private var store = Store.shared
     @StateObject private var ble = BLEManager()
+    @StateObject private var band = BandData.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     init() { Notifier.shared.setup() }
 
@@ -18,7 +20,19 @@ struct HealthCoachApp: App {
             }
             .environmentObject(store)
             .environmentObject(ble)
-            .onAppear { Notifier.shared.requestPermission() }
+            .environmentObject(band)
+            .preferredColorScheme(.dark)
+            .tint(Color(red: 0.0, green: 0.86, blue: 0.75))
+            .onAppear {
+                Notifier.shared.requestPermission()
+                ble.startIfPaired()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    ble.autoConnect()
+                    ble.syncIfStale()
+                }
+            }
         }
     }
 }
