@@ -61,6 +61,8 @@ struct RootView: View {
                 .tabItem { Label("Playlists", systemImage: "rectangle.stack.fill") }
             tab { ForYouView() }
                 .tabItem { Label("For you", systemImage: "sparkles") }
+            tab { OnlineView() }
+                .tabItem { Label("Online", systemImage: "globe") }
         }
         .fileImporter(isPresented: $ui.showImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { lib.importFiles(urls) }
