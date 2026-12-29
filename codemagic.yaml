@@ -1,0 +1,31 @@
+workflows:
+  leith-songs:
+    name: Leith Songs
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build (unsigned)
+        script: |
+          set -o pipefail
+          xcodebuild -project Onda.xcodeproj -scheme Onda \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD|\*\*" || true
+          grep -q "BUILD SUCCEEDED" build.log || { echo "---- COMPILE ERRORS ----"; grep -n "error:" build.log | sort -u | head -n 80; exit 1; }
+      - name: Package IPA
+        script: |
+          APP=build/Build/Products/Release-iphoneos/Onda.app
+          codesign --force --sign - --entitlements Widget.entitlements "$APP/PlugIns/LeithSongsWidget.appex" || true
+          codesign --force --sign - --entitlements App.entitlements "$APP" || true
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qr LeithSongs.ipa Payload
+    artifacts:
+      - LeithSongs.ipa
+      - build.log
