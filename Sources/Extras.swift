@@ -257,7 +257,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Car and Bluetooth")
                 } footer: {
-                    Text("Music stops when the car or speaker drops or you switch away from it, so it never carries on through the phone speaker. It picks up again when Bluetooth comes back, as long as the app is still open in the background.")
+                    Text("Music stops when the car or speaker drops or you switch away from it, so it never carries on through the phone speaker, and picks up again when Bluetooth comes back. To make it start even when the app is fully closed, add an automation in the Shortcuts app: Automation, +, Bluetooth, choose your car, Run Immediately, then the action Resume music from Leith Songs.")
                 }
 
                 Section {
@@ -302,7 +302,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("Siri and the Shortcuts app can run: Daily mix, Shuffle all, Favorites, Resume, and Play a playlist.")
+                    Text("Siri and the Shortcuts app can run: Daily mix, Shuffle all, Favorites, Resume music, and Play a playlist. The Home Screen and Lock Screen widget is in the widget gallery under Leith Songs.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {

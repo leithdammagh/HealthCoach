@@ -1,6 +1,8 @@
 build/
 *.xcodeproj
 Info.plist
+WidgetInfo.plist
+*.entitlements
 Payload/
 *.ipa
 build.log

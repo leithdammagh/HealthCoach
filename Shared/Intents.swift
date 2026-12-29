@@ -1,4 +1,86 @@
 import AppIntents
+import Foundation
+
+/// Small file the app writes and the widget reads, in the shared App Group folder when one is available.
+enum SharedState {
+    static let groups = ["group.com.leith.songs"]
+
+    static var fileURL: URL? {
+        var names = groups
+        if let extra = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] { names.append(contentsOf: extra) }
+        for name in names {
+            if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: name) {
+                return dir.appendingPathComponent("now-playing.json")
+            }
+        }
+        return nil
+    }
+
+    /// False when the shared folder isn't available on this install.
+    static func write(title: String, artist: String, playing: Bool) -> Bool {
+        guard let url = fileURL else { return false }
+        let payload: [String: Any] = ["title": title, "artist": artist, "playing": playing]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    static func read() -> (title: String, artist: String, playing: Bool)? {
+        guard let url = fileURL, let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (obj["title"] as? String ?? "", obj["artist"] as? String ?? "", obj["playing"] as? Bool ?? false)
+    }
+}
+
+// The widget's buttons. They are compiled into both the app and the widget; iOS runs them inside the app.
+
+struct TogglePlaybackIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Play or pause"
+    static let openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET
+        let player = Player.shared
+        player.restoreState()
+        if player.current == nil {
+            player.shufflePlay(Library.shared.songs)
+        } else {
+            player.toggle()
+        }
+        #endif
+        return .result()
+    }
+}
+
+struct NextTrackIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Next song"
+    static let openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET
+        Player.shared.restoreState()
+        Player.shared.next()
+        #endif
+        return .result()
+    }
+}
+
+struct PreviousTrackIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Previous song"
+    static let openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET
+        Player.shared.restoreState()
+        Player.shared.previous()
+        #endif
+        return .result()
+    }
+}
+
+#if !WIDGET
 
 struct PlayDailyMixIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play daily mix"
@@ -104,3 +186,4 @@ struct LeithSongsShortcuts: AppShortcutsProvider {
         )
     }
 }
+#endif

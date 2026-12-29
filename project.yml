@@ -7,13 +7,15 @@ targets:
   Onda:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources: [Sources, Shared]
+    dependencies:
+      - target: LeithSongsWidget
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: Leith Songs
-        CFBundleShortVersionString: "0.3"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "0.4"
+        CFBundleVersion: "4"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
@@ -24,12 +26,39 @@ targets:
           - CFBundleTypeName: Audio
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.audio]
+    entitlements:
+      path: App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.leith.songs]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.leith.onda
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: "NO"
+  LeithSongsWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    info:
+      path: WidgetInfo.plist
+      properties:
+        CFBundleDisplayName: Leith Songs
+        CFBundleShortVersionString: "0.4"
+        CFBundleVersion: "4"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.leith.songs]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leith.onda.widget
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: WIDGET
         CODE_SIGNING_ALLOWED: "NO"
 schemes:
   Onda:

@@ -3,6 +3,7 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 import SwiftUI
+import WidgetKit
 
 // MARK: - Settings
 
@@ -96,6 +97,17 @@ final class Player: ObservableObject {
     private let mix = AVAudioMixerNode()
     private let eq = AVAudioUnitEQ(numberOfBands: 5)
     private let pitch = AVAudioUnitTimePitch()
+    /// Makeup gain for volume levelling, followed by a limiter so raised songs can't distort.
+    private let preamp = AVAudioUnitEQ(numberOfBands: 1)
+    private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect,
+        componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple,
+        componentFlags: 0,
+        componentFlagsMask: 0))
+    private var prequeued: (index: Int, song: Song, file: AVAudioFile)?
+    private var prequeueTried = false
+    private var lastWidgetState = ""
     private let decks = [Deck(), Deck()]
     private var active = 0
 
@@ -117,10 +129,16 @@ final class Player: ObservableObject {
         engine.attach(mix)
         engine.attach(eq)
         engine.attach(pitch)
+        engine.attach(preamp)
+        engine.attach(limiter)
         for d in decks { engine.attach(d.node) }
         engine.connect(mix, to: eq, format: format)
-        engine.connect(eq, to: pitch, format: format)
+        engine.connect(eq, to: preamp, format: format)
+        engine.connect(preamp, to: limiter, format: format)
+        engine.connect(limiter, to: pitch, format: format)
         engine.connect(pitch, to: engine.mainMixerNode, format: format)
+        preamp.bands.first?.bypass = true
+        preamp.globalGain = Prefs.shared.levelling ? Player.makeup : 0
         for d in decks { engine.connect(d.node, to: mix, format: format) }
         applyEQ()
         applySpeed()
@@ -176,19 +194,23 @@ final class Player: ObservableObject {
         updateNowPlaying()
     }
 
+    /// Extra level added after the per-song adjustment, so quiet songs can be raised, not only loud ones lowered.
+    private static let makeup: Float = 6
+
     func applyLevelling() {
+        preamp.globalGain = Prefs.shared.levelling ? Player.makeup : 0
         guard let song = current else { return }
         let fresh = Library.shared.song(song.id) ?? song
         decks[active].gain = levelGain(fresh)
         decks[active].applyVolume()
     }
 
-    /// Loud songs are turned down toward a common level. Songs are never boosted, so nothing distorts.
+    /// Every song is brought to the same average level: loud ones down by up to 12 dB,
+    /// quiet ones up by up to 6 dB. The limiter after the makeup gain catches any peaks.
     private func levelGain(_ song: Song) -> Float {
         guard Prefs.shared.levelling else { return 1 }
-        guard let loud = song.loudness else { return 0.7 }
-        let db = max(-12, min(0, -16 - loud))
-        return Float(pow(10, db / 20))
+        let change = song.loudness.map { max(-12, min(Double(Player.makeup), -14 - $0)) } ?? 0
+        return Float(pow(10, (change - Double(Player.makeup)) / 20))
     }
 
     // MARK: Queue
@@ -241,6 +263,7 @@ final class Player: ObservableObject {
             return
         }
         finishFade()
+        invalidatePrequeue()
         queue.removeAll { $0.id == song.id && $0.id != current?.id }
         if let i = queue.firstIndex(where: { $0.id == current?.id }) { index = i }
         if song.id == current?.id { return }
@@ -251,6 +274,7 @@ final class Player: ObservableObject {
     func moveUpcoming(from: IndexSet, to: Int) {
         guard index < queue.count else { return }
         finishFade()
+        invalidatePrequeue()
         var up = upcoming
         up.move(fromOffsets: from, toOffset: to)
         queue = Array(queue[...index]) + up
@@ -260,6 +284,7 @@ final class Player: ObservableObject {
     func removeUpcoming(at offsets: IndexSet) {
         guard index < queue.count else { return }
         finishFade()
+        invalidatePrequeue()
         var up = upcoming
         up.remove(atOffsets: offsets)
         queue = Array(queue[...index]) + up
@@ -276,6 +301,7 @@ final class Player: ObservableObject {
     func remove(_ song: Song) {
         let wasCurrent = current?.id == song.id
         finishFade()
+        if !wasCurrent { invalidatePrequeue() }
         queue.removeAll { $0.id == song.id }
         if wasCurrent {
             if queue.isEmpty {
@@ -293,6 +319,7 @@ final class Player: ObservableObject {
         shuffle.toggle()
         guard let c = current, !queue.isEmpty, shuffle else { return }
         finishFade()
+        invalidatePrequeue()
         var rest = queue.filter { $0.id != c.id }
         rest.shuffle()
         queue = [c] + rest
@@ -301,6 +328,7 @@ final class Player: ObservableObject {
 
     func cycleRepeat() {
         repeatMode = RepeatMode(rawValue: (repeatMode.rawValue + 1) % 3) ?? .off
+        invalidatePrequeue()
     }
 
     // MARK: Engine plumbing
@@ -323,11 +351,48 @@ final class Player: ObservableObject {
         d.token += 1
         d.node.stop()
         d.scheduled = false
+        if d === decks[active] {
+            prequeued = nil
+            prequeueTried = false
+        }
+    }
+
+    /// The next song may already be lined up behind the current one for a gapless join.
+    /// If the queue changes, drop it by re-queuing the current song from where it is.
+    private func invalidatePrequeue() {
+        guard prequeued != nil else { return }
+        if isPlaying {
+            seek(to: livePos)
+        } else {
+            prequeued = nil
+            prequeueTried = false
+        }
+    }
+
+    /// Lines the next song up on the same player so it starts on the exact sample the current one ends.
+    private func prequeueNext() {
+        prequeueTried = true
+        var target: Int?
+        if index + 1 < queue.count {
+            target = index + 1
+        } else if repeatMode == .all, queue.count > 1 {
+            target = 0
+        }
+        let d = decks[active]
+        guard let nextIndex = target, let currentFile = d.file, d.scheduled else { return }
+        let song = queue[nextIndex]
+        guard let file = try? AVAudioFile(forReading: Library.url(for: song)), file.length > 0,
+              file.processingFormat == currentFile.processingFormat else { return }
+        let token = d.token
+        d.node.scheduleSegment(file, startingFrame: 0, frameCount: AVAudioFrameCount(file.length), at: nil, completionCallbackType: .dataPlayedBack) { _ in
+            DispatchQueue.main.async { Player.shared.deckFinished(d, token: token) }
+        }
+        prequeued = (nextIndex, song, file)
     }
 
     private func framePosition(_ d: Deck) -> AVAudioFramePosition {
         if d.node.isPlaying, let render = d.node.lastRenderTime, let pt = d.node.playerTime(forNodeTime: render) {
-            d.lastFrame = max(d.startFrame, d.startFrame + pt.sampleTime)
+            d.lastFrame = max(max(0, d.startFrame), d.startFrame + pt.sampleTime)
         }
         return d.lastFrame
     }
@@ -362,6 +427,28 @@ final class Player: ObservableObject {
 
     private func deckFinished(_ d: Deck, token: Int) {
         guard d.token == token, d === decks[active], isPlaying else { return }
+        if let pre = prequeued, queue.indices.contains(pre.index), queue[pre.index].id == pre.song.id {
+            // Gapless handover: the next song is already playing on this deck.
+            prequeued = nil
+            prequeueTried = false
+            if !counted, let c = current {
+                Library.shared.registerPlay(c.id, mood: mood)
+            }
+            if let old = d.file { d.startFrame -= old.length }
+            d.file = pre.file
+            index = pre.index
+            current = pre.song
+            counted = false
+            d.gain = levelGain(Library.shared.song(pre.song.id) ?? pre.song)
+            d.applyVolume()
+            time = 0
+            livePos = 0
+            duration = Double(pre.file.length) / pre.file.processingFormat.sampleRate
+            liveDur = duration
+            updateNowPlaying()
+            saveState()
+            return
+        }
         d.scheduled = false
         trackEnded()
     }
@@ -370,7 +457,7 @@ final class Player: ObservableObject {
         let was = isPlaying
         finishFade()
         let d = decks[active]
-        let pos = d.lastFrame
+        let pos = max(0, d.lastFrame)
         halt(d)
         d.startFrame = pos
         if was {
@@ -483,6 +570,8 @@ final class Player: ObservableObject {
         index = 0
         time = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        lastWidgetState = ""
+        if SharedState.write(title: "", artist: "", playing: false) { WidgetCenter.shared.reloadAllTimelines() }
         saveState()
     }
 
@@ -596,9 +685,12 @@ final class Player: ObservableObject {
         } else {
             let fade = Prefs.shared.crossfade
             let speed = max(0.5, Prefs.shared.speed)
-            if fade > 0.5, repeatMode != .one, !sleepAtTrackEnd, liveDur > fade * 3, livePos > fade,
+            if fade > 0.5, prequeued == nil, repeatMode != .one, !sleepAtTrackEnd, liveDur > fade * 3, livePos > fade,
                (liveDur - livePos) / speed <= fade {
                 startFade(length: fade)
+            } else if fade <= 0.5, prequeued == nil, !prequeueTried, repeatMode != .one, !sleepAtTrackEnd,
+                      liveDur > 8, liveDur - livePos < 6 {
+                prequeueNext()
             }
         }
         if tickCount % 50 == 0 { saveState() }
@@ -665,6 +757,7 @@ final class Player: ObservableObject {
     func sleepAfterThisSong() {
         sleepUntil = nil
         sleepAtTrackEnd = true
+        invalidatePrequeue()
     }
 
     // MARK: Bluetooth and routes
@@ -764,5 +857,15 @@ final class Player: ObservableObject {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        publishWidgetState(title: fresh.title, artist: fresh.artist)
+    }
+
+    private func publishWidgetState(title: String, artist: String) {
+        let key = "\(title)|\(artist)|\(isPlaying)"
+        guard key != lastWidgetState else { return }
+        lastWidgetState = key
+        if SharedState.write(title: title, artist: artist, playing: isPlaying) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 }
