@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import UIKit
+import SwiftUI
 
 // MARK: - Models
 
@@ -19,6 +20,14 @@ struct Song: Identifiable, Codable, Hashable {
     var energy: Double?
     var moodScores: [String: Double]
     var hourPlays: [Int]
+    /// Average level of the whole track in dBFS, used to even out volume between songs.
+    var loudness: Double?
+}
+
+struct PlayEvent: Codable, Hashable {
+    var songID: UUID
+    var date: Date
+    var seconds: Double
 }
 
 struct Playlist: Identifiable, Codable, Hashable {
@@ -30,6 +39,66 @@ struct Playlist: Identifiable, Codable, Hashable {
 struct SavedLibrary: Codable {
     var songs: [Song]
     var playlists: [Playlist]
+    var history: [PlayEvent]?
+}
+
+enum SmartList: String, CaseIterable, Identifiable {
+    case topMonth, recentlyAdded, neverPlayed, favorites, forgotten, lateNight, oftenSkipped
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .topMonth: return "Top 25 this month"
+        case .recentlyAdded: return "Recently added"
+        case .neverPlayed: return "Never played"
+        case .favorites: return "Favorites"
+        case .forgotten: return "Favorites you forgot"
+        case .lateNight: return "Late night drives"
+        case .oftenSkipped: return "Often skipped"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .topMonth: return "What you played most in the last 30 days"
+        case .recentlyAdded: return "Added in the last 30 days"
+        case .neverPlayed: return "Downloaded but not heard yet"
+        case .favorites: return "Everything you hearted"
+        case .forgotten: return "Hearted, not played for a month"
+        case .lateNight: return "What you play after 10 pm"
+        case .oftenSkipped: return "Left out of shuffles. Delete or give them another go"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .topMonth: return "chart.bar.fill"
+        case .recentlyAdded: return "clock.fill"
+        case .neverPlayed: return "circle.dashed"
+        case .favorites: return "heart.fill"
+        case .forgotten: return "heart.text.square.fill"
+        case .lateNight: return "moon.fill"
+        case .oftenSkipped: return "forward.end.fill"
+        }
+    }
+}
+
+struct Recap {
+    var minutes: Int
+    var plays: Int
+    var previousMinutes: Int
+    var topSongs: [(song: Song, count: Int)]
+    var topArtists: [(name: String, count: Int)]
+    var bestDay: String?
+    var newSongs: Int
+}
+
+struct SeededRNG: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
 }
 
 enum Mood: String, CaseIterable, Identifiable {
@@ -107,6 +176,11 @@ enum ArtCache {
         }
     }
 
+    static func invalidate(_ id: UUID) {
+        cache.removeObject(forKey: id.uuidString as NSString)
+        missing.remove(id)
+    }
+
     static func remove(_ id: UUID) {
         try? FileManager.default.removeItem(at: url(id))
         cache.removeObject(forKey: id.uuidString as NSString)
@@ -122,6 +196,8 @@ final class Library: ObservableObject {
     @Published var playlists: [Playlist] = []
     @Published var busy = false
     @Published var lastImportMessage: String?
+    @Published var artVersion = 0
+    var history: [PlayEvent] = []
 
     var pendingDates: [String: Date] = [:]
     private var scanning = false
@@ -146,11 +222,12 @@ final class Library: ObservableObject {
            let saved = try? JSONDecoder().decode(SavedLibrary.self, from: data) {
             songs = saved.songs
             playlists = saved.playlists
+            history = saved.history ?? []
         }
     }
 
     func save() {
-        let snapshot = SavedLibrary(songs: songs, playlists: playlists)
+        let snapshot = SavedLibrary(songs: songs, playlists: playlists, history: history)
         DispatchQueue.global(qos: .utility).async {
             if let data = try? JSONEncoder().encode(snapshot) {
                 try? data.write(to: Library.saveURL, options: .atomic)
@@ -203,6 +280,10 @@ final class Library: ObservableObject {
 
     func registerPlay(_ id: UUID, mood: Mood?) {
         let hour = Calendar.current.component(.hour, from: Date())
+        if let s = song(id) {
+            history.append(PlayEvent(songID: id, date: Date(), seconds: s.duration))
+            if history.count > 6000 { history.removeFirst(history.count - 6000) }
+        }
         mutate(id) {
             $0.playCount += 1
             $0.lastPlayed = Date()
@@ -301,6 +382,271 @@ final class Library: ObservableObject {
         return songs
             .filter { $0.playCount > 0 && ($0.lastPlayed ?? .distantPast) < cutoff }
             .sorted { $0.playCount > $1.playCount }
+    }
+
+    // MARK: Skip learning
+
+    static func isOftenSkipped(_ s: Song) -> Bool {
+        s.skipCount >= 3 && s.skipCount > s.playCount
+    }
+
+    func forgiveSkips(_ id: UUID) { mutate(id) { $0.skipCount = 0 } }
+
+    // MARK: Smart playlists, daily mix, recap
+
+    func songs(for list: SmartList) -> [Song] {
+        let now = Date()
+        let month = now.addingTimeInterval(-30 * 86400)
+        switch list {
+        case .topMonth:
+            var counts: [UUID: Int] = [:]
+            for e in history where e.date > month { counts[e.songID, default: 0] += 1 }
+            return songs.filter { counts[$0.id] != nil }
+                .sorted { (counts[$0.id] ?? 0, $0.title) > (counts[$1.id] ?? 0, $1.title) }
+                .prefix(25).map { $0 }
+        case .recentlyAdded:
+            return songs.filter { $0.dateAdded > month }.sorted { $0.dateAdded > $1.dateAdded }
+        case .neverPlayed:
+            return songs.filter { $0.playCount == 0 }.sorted { $0.dateAdded > $1.dateAdded }
+        case .favorites:
+            return songs.filter { $0.favorite }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .forgotten:
+            return songs.filter { $0.favorite && ($0.lastPlayed ?? .distantPast) < month }
+                .sorted { ($0.lastPlayed ?? .distantPast) < ($1.lastPlayed ?? .distantPast) }
+        case .lateNight:
+            var scored: [(Song, Int)] = []
+            for s in songs where s.hourPlays.count == 24 {
+                let n = s.hourPlays[22] + s.hourPlays[23] + s.hourPlays[0] + s.hourPlays[1] + s.hourPlays[2] + s.hourPlays[3]
+                if n > 0 { scored.append((s, n)) }
+            }
+            return scored.sorted { $0.1 > $1.1 }.map { $0.0 }
+        case .oftenSkipped:
+            return songs.filter { Library.isOftenSkipped($0) }.sorted { $0.skipCount > $1.skipCount }
+        }
+    }
+
+    /// Thirty songs, the same all day and new each morning: favorites and most played,
+    /// recent downloads, things you haven't heard in a while, and what you play at this hour.
+    func dailyMix(count: Int = 30) -> [Song] {
+        let cal = Calendar.current
+        let now = Date()
+        let day = UInt64(cal.ordinality(of: .day, in: .era, for: now) ?? 0)
+        var rng = SeededRNG(state: day &* 2654435761 &+ 17)
+        let skipOn = Prefs.shared.skipLearning
+        let pool = songs.filter { !(skipOn && Library.isOftenSkipped($0)) }.sorted { $0.fileName < $1.fileName }
+        guard !pool.isEmpty else { return [] }
+        let hour = cal.component(.hour, from: now)
+        var keyed: [(Song, Double)] = []
+        for s in pool {
+            var w = 1.0
+            w += min(3, Double(s.playCount) * 0.15)
+            if s.favorite { w += 1.5 }
+            if now.timeIntervalSince(s.dateAdded) < 14 * 86400 { w += 1.5 }
+            if s.playCount > 0, let last = s.lastPlayed, now.timeIntervalSince(last) > 21 * 86400 { w += 1.2 }
+            if s.playCount == 0 { w += 0.6 }
+            if s.hourPlays.count == 24, s.hourPlays[hour] > 0 { w += 0.8 }
+            w -= min(0.8, Double(s.skipCount) * 0.1)
+            let u = Double.random(in: 0.0001...1, using: &rng)
+            keyed.append((s, pow(u, 1 / max(0.1, w))))
+        }
+        return keyed.sorted { $0.1 > $1.1 }.prefix(count).map { $0.0 }
+    }
+
+    func recap(days: Int = 7) -> Recap {
+        let now = Date()
+        let start = now.addingTimeInterval(-Double(days) * 86400)
+        let before = start.addingTimeInterval(-Double(days) * 86400)
+        let recent = history.filter { $0.date > start }
+        let previous = history.filter { $0.date > before && $0.date <= start }
+        var songCounts: [UUID: Int] = [:]
+        var artistCounts: [String: Int] = [:]
+        var dayCounts: [String: Int] = [:]
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEEE"
+        for e in recent {
+            songCounts[e.songID, default: 0] += 1
+            if let s = song(e.songID) { artistCounts[s.artist, default: 0] += 1 }
+            dayCounts[fmt.string(from: e.date), default: 0] += 1
+        }
+        var topSongs: [(song: Song, count: Int)] = []
+        for (id, c) in songCounts {
+            if let s = song(id) { topSongs.append((song: s, count: c)) }
+        }
+        topSongs.sort { ($0.count, $0.song.title) > ($1.count, $1.song.title) }
+        var topArtists: [(name: String, count: Int)] = artistCounts.map { (name: $0.key, count: $0.value) }
+        topArtists.sort { ($0.count, $0.name) > ($1.count, $1.name) }
+        let bestDay = dayCounts.max { $0.value < $1.value }?.key
+        return Recap(
+            minutes: Int(recent.reduce(0) { $0 + $1.seconds } / 60),
+            plays: recent.count,
+            previousMinutes: Int(previous.reduce(0) { $0 + $1.seconds } / 60),
+            topSongs: Array(topSongs.prefix(5)),
+            topArtists: Array(topArtists.prefix(3)),
+            bestDay: bestDay,
+            newSongs: songs.filter { $0.dateAdded > start }.count
+        )
+    }
+
+    // MARK: Tidy up
+
+    func setArtist(_ ids: Set<UUID>, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        for i in songs.indices where ids.contains(songs[i].id) { songs[i].artist = clean }
+        save()
+        Player.shared.updateNowPlaying()
+    }
+
+    func setAlbum(_ ids: Set<UUID>, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        for i in songs.indices where ids.contains(songs[i].id) { songs[i].album = clean }
+        save()
+    }
+
+    func setFavorite(_ ids: Set<UUID>, _ value: Bool) {
+        for i in songs.indices where ids.contains(songs[i].id) { songs[i].favorite = value }
+        save()
+    }
+
+    func deleteMany(_ ids: Set<UUID>) {
+        for s in songs where ids.contains(s.id) {
+            Player.shared.remove(s)
+            try? FileManager.default.removeItem(at: Library.url(for: s))
+            ArtCache.remove(s.id)
+        }
+        songs.removeAll { ids.contains($0.id) }
+        for i in playlists.indices { playlists[i].songIDs.removeAll { ids.contains($0) } }
+        save()
+    }
+
+    func renameArtist(_ old: String, to new: String) {
+        setArtist(Set(songs.filter { $0.artist == old }.map { $0.id }), to: new)
+    }
+
+    private static func artistKey(_ name: String) -> String {
+        name.lowercased().split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
+    }
+
+    /// Artists written more than one way ("Drake", "drake ", "DRAKE").
+    var artistSpellingGroups: [[String]] {
+        var groups: [String: Set<String>] = [:]
+        for s in songs { groups[Library.artistKey(s.artist), default: []].insert(s.artist) }
+        return groups.values.filter { $0.count > 1 }.map { $0.sorted() }.sorted { $0[0] < $1[0] }
+    }
+
+    /// Rewrites each group to the spelling used by the most songs. Returns how many songs changed.
+    func mergeArtistSpellings() -> Int {
+        var changed = 0
+        for group in artistSpellingGroups {
+            let best = group.max { a, b in
+                songs.filter { $0.artist == a }.count < songs.filter { $0.artist == b }.count
+            } ?? group[0]
+            for i in songs.indices where group.contains(songs[i].artist) && songs[i].artist != best {
+                songs[i].artist = best
+                changed += 1
+            }
+        }
+        if changed > 0 { save() }
+        return changed
+    }
+
+    /// Songs with the same name and artist and nearly the same length.
+    var duplicateGroups: [[Song]] {
+        var groups: [String: [Song]] = [:]
+        for s in songs {
+            let key = Library.artistKey(s.title) + "|" + Library.artistKey(s.artist)
+            groups[key, default: []].append(s)
+        }
+        var out: [[Song]] = []
+        for list in groups.values where list.count > 1 {
+            let sorted = list.sorted { $0.dateAdded < $1.dateAdded }
+            let first = sorted[0]
+            let close = sorted.filter { abs($0.duration - first.duration) < 3 }
+            if close.count > 1 { out.append(close) }
+        }
+        return out.sorted { $0[0].title.localizedCaseInsensitiveCompare($1[0].title) == .orderedAscending }
+    }
+
+    func setArtwork(_ data: Data, for id: UUID) {
+        ArtCache.store(data, for: id)
+        ArtCache.invalidate(id)
+        artVersion += 1
+        Player.shared.updateNowPlaying()
+    }
+
+    func renamePlaylist(_ id: UUID, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].name = clean
+        save()
+    }
+
+    // MARK: Backup
+
+    /// Writes playlists, favorites, play counts and history to a file. The audio files are not included.
+    func exportBackup() -> URL? {
+        let snapshot = SavedLibrary(songs: songs, playlists: playlists, history: history)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted]
+        guard let data = try? enc.encode(snapshot) else { return nil }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("LeithSongs-backup-\(fmt.string(from: Date())).json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    /// Restores from a backup file, matching songs by file name.
+    func importBackup(from url: URL) -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode(SavedLibrary.self, from: data) else {
+            return "That file isn't a Leith Songs backup."
+        }
+        var idMap: [UUID: UUID] = [:]
+        var matched = 0
+        for old in saved.songs {
+            guard let i = songs.firstIndex(where: { $0.fileName == old.fileName }) else { continue }
+            idMap[old.id] = songs[i].id
+            matched += 1
+            songs[i].title = old.title
+            songs[i].artist = old.artist
+            songs[i].album = old.album
+            songs[i].dateAdded = old.dateAdded
+            songs[i].favorite = songs[i].favorite || old.favorite
+            if old.playCount > songs[i].playCount {
+                songs[i].playCount = old.playCount
+                songs[i].skipCount = old.skipCount
+                songs[i].lastPlayed = old.lastPlayed
+                songs[i].moodScores = old.moodScores
+                if old.hourPlays.count == 24 { songs[i].hourPlays = old.hourPlays }
+            }
+        }
+        var lists = 0
+        for p in saved.playlists {
+            let ids = p.songIDs.compactMap { idMap[$0] }
+            if let i = playlists.firstIndex(where: { $0.name == p.name }) {
+                for id in ids where !playlists[i].songIDs.contains(id) { playlists[i].songIDs.append(id) }
+            } else {
+                playlists.append(Playlist(id: UUID(), name: p.name, songIDs: ids))
+            }
+            lists += 1
+        }
+        let known = Set(history.map { $0.date })
+        for e in saved.history ?? [] {
+            if let id = idMap[e.songID], !known.contains(e.date) {
+                history.append(PlayEvent(songID: id, date: e.date, seconds: e.seconds))
+            }
+        }
+        history.sort { $0.date < $1.date }
+        save()
+        let missing = saved.songs.count - matched
+        return "Restored \(matched) songs and \(lists) playlists." + (missing > 0 ? " \(missing) songs in the backup aren't on this phone." : "")
     }
 
     // MARK: Import
@@ -428,7 +774,8 @@ final class Library: ObservableObject {
             favorite: false,
             energy: nil,
             moodScores: [:],
-            hourPlays: Array(repeating: 0, count: 24)
+            hourPlays: Array(repeating: 0, count: 24),
+            loudness: nil
         )
     }
 
@@ -460,38 +807,36 @@ final class Library: ObservableObject {
 
     func analyzeMissing() {
         guard !analyzing else { return }
-        let todo = songs.filter { $0.energy == nil }.map { ($0.id, Library.url(for: $0)) }
+        let todo = songs.filter { $0.energy == nil || $0.loudness == nil }.map { ($0.id, Library.url(for: $0)) }
         guard !todo.isEmpty else { return }
         analyzing = true
         Task.detached(priority: .utility) {
             for (id, url) in todo {
-                let value = await Library.estimateEnergy(url: url) ?? -1
+                let result = await Library.analyze(url: url)
+                let energy = result?.energy ?? 0.5
+                let loudness = result?.loudness ?? -14
                 await MainActor.run {
                     let lib = Library.shared
                     if let i = lib.songs.firstIndex(where: { $0.id == id }) {
-                        lib.songs[i].energy = value < 0 ? 0.5 : value
+                        lib.songs[i].energy = energy
+                        lib.songs[i].loudness = loudness
                     }
                 }
             }
             await MainActor.run {
                 Library.shared.analyzing = false
                 Library.shared.save()
+                Player.shared.applyLevelling()
             }
         }
     }
 
-    /// Rough loudness-and-punch estimate from 45 seconds of the track. An estimate, not a measurement of mood.
-    static func estimateEnergy(url: URL) async -> Double? {
+    /// Reads the whole track once: its average level (for volume levelling) and a rough
+    /// loudness-and-punch score (for mood picks). The score is an estimate, not a measurement of mood.
+    static func analyze(url: URL) async -> (energy: Double, loudness: Double)? {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
               let reader = try? AVAssetReader(asset: asset) else { return nil }
-        let total = (try? await asset.load(.duration))?.seconds ?? 0
-        if total.isFinite && total > 20 {
-            let start = total * 0.3
-            let length = min(45, total - start)
-            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                                           duration: CMTime(seconds: length, preferredTimescale: 600))
-        }
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVLinearPCMBitDepthKey: 16,
@@ -536,12 +881,16 @@ final class Library: ObservableObject {
         }
         guard frames.count > 20 else { return nil }
         let mean = frames.reduce(0, +) / Double(frames.count)
-        guard mean > 0.0001 else { return 0 }
+        guard mean > 0.0001 else { return (0, -60) }
+        // Level: mean power of the parts that aren't silence, in dBFS.
+        let audible = frames.filter { $0 > 0.003 }
+        let power = audible.isEmpty ? mean * mean : audible.reduce(0) { $0 + $1 * $1 } / Double(audible.count)
+        let loudness = 10 * log10(max(power, 1e-9))
         var rise = 0.0
         for i in 1..<frames.count { rise += max(0, frames[i] - frames[i - 1]) }
         let punch = (rise / Double(frames.count - 1)) / mean
         let loud = min(1, mean / 0.3)
-        return max(0, min(1, 0.55 * loud + 0.45 * min(1, punch / 0.35)))
+        return (max(0, min(1, 0.55 * loud + 0.45 * min(1, punch / 0.35))), loudness)
     }
 }
 

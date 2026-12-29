@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import AVKit
+import PhotosUI
 
 enum Theme {
     static let bg = Color(red: 0.05, green: 0.06, blue: 0.11)
@@ -15,6 +16,8 @@ final class UIState: ObservableObject {
     @Published var addingToPlaylist: Song?
     @Published var showImporter = false
     @Published var showPlayer = false
+    @Published var showSettings = false
+    @Published var showCar = false
 }
 
 @main
@@ -35,7 +38,10 @@ struct OndaApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { library.scan() }
                 }
-                .onAppear { library.scan() }
+                .onAppear {
+                    library.scan()
+                    player.restoreState()
+                }
         }
     }
 }
@@ -60,6 +66,8 @@ struct RootView: View {
             if case .success(let urls) = result { lib.importFiles(urls) }
         }
         .sheet(isPresented: $ui.showPlayer) { NowPlayingView() }
+        .sheet(isPresented: $ui.showSettings) { SettingsView() }
+        .fullScreenCover(isPresented: $ui.showCar) { CarModeView() }
         .sheet(item: $ui.editing) { song in EditSongView(song: song) }
         .sheet(item: $ui.addingToPlaylist) { song in AddToPlaylistView(song: song) }
         .onOpenURL { url in lib.importFiles([url]) }
@@ -83,8 +91,10 @@ struct RootView: View {
 struct ArtView: View {
     let song: Song
     let size: CGFloat
+    @EnvironmentObject var lib: Library
 
     var body: some View {
+        let _ = lib.artVersion
         Group {
             if let img = ArtCache.image(song.id) {
                 Image(uiImage: img).resizable().scaledToFill()
@@ -272,6 +282,8 @@ struct NowPlayingView: View {
     @State private var dragging = false
     @State private var dragValue: Double = 0
     @State private var showQueue = false
+    @State private var showSettings = false
+    @EnvironmentObject var ui: UIState
 
     var body: some View {
         ZStack {
@@ -286,6 +298,12 @@ struct NowPlayingView: View {
                             Label(mood.title, systemImage: mood.icon).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
                         }
                         Spacer()
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ui.showCar = true }
+                        } label: { Image(systemName: "car.fill").font(.title3) }
+                        Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").font(.title3) }
+                            .padding(.horizontal, 10)
                         RoutePicker().frame(width: 30, height: 30)
                     }
                     .foregroundStyle(.white)
@@ -343,9 +361,23 @@ struct NowPlayingView: View {
                     }
                     .foregroundStyle(.white)
                     Button { showQueue = true } label: {
-                        Label("Up next", systemImage: "list.bullet").font(.footnote.weight(.semibold))
+                        HStack(spacing: 8) {
+                            Image(systemName: "list.bullet")
+                            if let next = player.upNext {
+                                Text("Next: \(next.title)").lineLimit(1)
+                            } else {
+                                Text("Nothing queued next")
+                            }
+                            if player.sleepUntil != nil || player.sleepAtTrackEnd {
+                                Image(systemName: "moon.zzz.fill").foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: Capsule())
                     }
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(0.85))
                 }
                 .padding(.horizontal, 26)
                 .padding(.vertical, 18)
@@ -354,28 +386,57 @@ struct NowPlayingView: View {
             }
         }
         .sheet(isPresented: $showQueue) { QueueView() }
+        .background(
+            Color.clear.sheet(isPresented: $showSettings) { SettingsView() }
+        )
     }
 }
 
 struct QueueView: View {
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
+    @State private var showPicker = false
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(player.queue.enumerated()), id: \.offset) { i, song in
-                    Button { player.jump(to: i) } label: { SongRow(song: song) }
-                        .buttonStyle(.plain)
-                        .listRowBackground(i == player.index ? Theme.card : Color.clear)
+                if let song = player.current {
+                    Section("Now playing") {
+                        SongRow(song: song).listRowBackground(Theme.card)
+                    }
+                }
+                Section {
+                    if player.upcoming.isEmpty {
+                        Text("Nothing queued. Tap + to choose what plays next.")
+                            .foregroundStyle(.secondary)
+                            .listRowBackground(Color.clear)
+                    }
+                    ForEach(Array(player.upcoming.enumerated()), id: \.element.id) { i, song in
+                        Button { player.jumpToUpcoming(i) } label: { SongRow(song: song) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                    }
+                    .onMove { player.moveUpcoming(from: $0, to: $1) }
+                    .onDelete { player.removeUpcoming(at: $0) }
+                } header: {
+                    Text("Up next")
+                } footer: {
+                    Text("Swipe a song left to remove it. Tap Edit to drag songs into a new order.")
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
-            .navigationTitle("Up next")
+            .navigationTitle("Queue")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { showPicker = true } label: { Image(systemName: "plus") }
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showPicker) { NextPickerView() }
         }
     }
 }
@@ -389,10 +450,19 @@ struct EditSongView: View {
     @State private var title = ""
     @State private var artist = ""
     @State private var album = ""
+    @State private var photo: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 14) {
+                        ArtView(song: song, size: 64)
+                        PhotosPicker(selection: $photo, matching: .images) {
+                            Label("Choose cover from Photos", systemImage: "photo")
+                        }
+                    }
+                }
                 Section("Name") { TextField("Song name", text: $title) }
                 Section("Artist") { TextField("Artist", text: $artist) }
                 Section("Album") { TextField("Album (optional)", text: $album) }
@@ -415,6 +485,15 @@ struct EditSongView: View {
                 title = song.title
                 artist = song.artist
                 album = song.album
+            }
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                let id = song.id
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        await MainActor.run { Library.shared.setArtwork(data, for: id) }
+                    }
+                }
             }
         }
     }

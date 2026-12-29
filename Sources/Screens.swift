@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // MARK: - Songs
 
@@ -140,10 +141,12 @@ struct SongsView: View {
         }
         .navigationTitle("Songs")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button { ui.showCar = true } label: { Image(systemName: "car.fill") }
                 if lib.busy { ProgressView() }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { ui.showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
                 Menu {
                     Picker("Sort by", selection: $sortRaw) {
                         ForEach(SortKey.allCases) { k in Text(k.rawValue).tag(k.rawValue) }
@@ -206,6 +209,9 @@ struct ArtistsView: View {
 struct ArtistDetailView: View {
     let artist: String
     @EnvironmentObject var lib: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var askRename = false
+    @State private var newName = ""
 
     var body: some View {
         let songs = lib.songs.filter { $0.artist == artist }
@@ -223,6 +229,24 @@ struct ArtistDetailView: View {
         .background(Theme.bg.ignoresSafeArea())
         .navigationTitle(artist)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    newName = artist
+                    askRename = true
+                } label: { Image(systemName: "pencil") }
+            }
+        }
+        .alert("Rename artist", isPresented: $askRename) {
+            TextField("Artist", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                lib.renameArtist(artist, to: newName)
+                dismiss()
+            }
+        } message: {
+            Text("Changes the artist on all \(songs.count) songs.")
+        }
     }
 }
 
@@ -234,44 +258,52 @@ struct PlaylistsView: View {
     @State private var newName = ""
 
     var body: some View {
-        Group {
-            if lib.playlists.isEmpty {
-                ContentUnavailableView {
-                    Label("No playlists yet", systemImage: "rectangle.stack")
-                } description: {
-                    Text("Make one for the car, the gym, or anything else.")
-                } actions: {
-                    Button("New playlist") { showNew = true }.buttonStyle(.borderedProminent).foregroundStyle(.black)
+        List {
+            Section("Made for you") {
+                NavigationLink {
+                    DailyMixView()
+                } label: {
+                    smartRow(icon: "sparkles", title: "Daily mix", subtitle: "Thirty songs, new every day")
                 }
-            } else {
-                List {
-                    ForEach(lib.playlists) { p in
-                        NavigationLink {
-                            PlaylistDetailView(playlistID: p.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.card)
-                                    Image(systemName: "music.note.list").foregroundStyle(Theme.accent)
-                                }
-                                .frame(width: 50, height: 50)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(p.name).font(.body.weight(.medium))
-                                    Text(p.songIDs.count == 1 ? "1 song" : "\(p.songIDs.count) songs").font(.caption).foregroundStyle(.secondary)
-                                }
+                .listRowBackground(Color.clear)
+                ForEach(SmartList.allCases) { kind in
+                    NavigationLink {
+                        SmartListView(kind: kind)
+                    } label: {
+                        smartRow(icon: kind.icon, title: kind.title, subtitle: "\(lib.songs(for: kind).count) songs")
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            Section("Your playlists") {
+                if lib.playlists.isEmpty {
+                    Button { showNew = true } label: {
+                        Label("New playlist", systemImage: "plus.circle.fill")
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                ForEach(lib.playlists) { p in
+                    NavigationLink {
+                        PlaylistDetailView(playlistID: p.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            PlaylistArt(id: p.id, size: 50)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(p.name).font(.body.weight(.medium))
+                                Text(p.songIDs.count == 1 ? "1 song" : "\(p.songIDs.count) songs").font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .listRowBackground(Color.clear)
                     }
-                    .onDelete { offsets in
-                        let ids = offsets.map { lib.playlists[$0].id }
-                        ids.forEach { lib.deletePlaylist($0) }
-                    }
+                    .listRowBackground(Color.clear)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .onDelete { offsets in
+                    let ids = offsets.map { lib.playlists[$0].id }
+                    ids.forEach { lib.deletePlaylist($0) }
+                }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .navigationTitle("Playlists")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -287,6 +319,42 @@ struct PlaylistsView: View {
             }
         }
     }
+
+    private func smartRow(icon: String, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.card)
+                Image(systemName: icon).foregroundStyle(Theme.accent)
+            }
+            .frame(width: 50, height: 50)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body.weight(.medium))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct PlaylistArt: View {
+    let id: UUID
+    let size: CGFloat
+    @EnvironmentObject var lib: Library
+
+    var body: some View {
+        let _ = lib.artVersion
+        Group {
+            if let img = ArtCache.image(id) {
+                Image(uiImage: img).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Theme.card
+                    Image(systemName: "music.note.list").foregroundStyle(Theme.accent)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+    }
 }
 
 struct PlaylistDetailView: View {
@@ -294,6 +362,9 @@ struct PlaylistDetailView: View {
     @EnvironmentObject var lib: Library
     @EnvironmentObject var player: Player
     @State private var showPicker = false
+    @State private var photo: PhotosPickerItem?
+    @State private var askRename = false
+    @State private var newName = ""
 
     var body: some View {
         let playlist = lib.playlists.first(where: { $0.id == playlistID })
@@ -324,12 +395,37 @@ struct PlaylistDetailView: View {
         .navigationTitle(playlist?.name ?? "Playlist")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        newName = playlist?.name ?? ""
+                        askRename = true
+                    } label: { Label("Rename", systemImage: "pencil") }
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label("Choose cover from Photos", systemImage: "photo")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
                 EditButton()
                 Button { showPicker = true } label: { Image(systemName: "plus") }
             }
         }
         .sheet(isPresented: $showPicker) {
             SongPickerView(playlistID: playlistID)
+        }
+        .alert("Rename playlist", isPresented: $askRename) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { lib.renamePlaylist(playlistID, to: newName) }
+        }
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            let id = playlistID
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    await MainActor.run { Library.shared.setArtwork(data, for: id) }
+                }
+            }
         }
     }
 }
@@ -396,6 +492,34 @@ struct ForYouView: View {
         let hour = Array(lib.forThisHour.prefix(8))
         let old = Array(lib.rediscover.prefix(8))
         List {
+            Section {
+                NavigationLink {
+                    DailyMixView()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "sparkles").font(.title2).foregroundStyle(Theme.accent).frame(width: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Daily mix").font(.headline)
+                            Text("Thirty songs picked for today").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(Theme.card)
+                NavigationLink {
+                    RecapView()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "chart.line.uptrend.xyaxis").font(.title2).foregroundStyle(Theme.accent).frame(width: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Weekly recap").font(.headline)
+                            Text("Your last 7 days of listening").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(Theme.card)
+            }
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("What mood are you in?").font(.title3.weight(.bold))
