@@ -5,7 +5,11 @@ on:
   workflow_dispatch: {}
 jobs:
   build:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Generate Xcode project
@@ -35,5 +39,5 @@ jobs:
           zip -qr LeithSongs.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: LeithSongs-ipa
+          name: LeithSongs-ipa-${{ matrix.os }}
           path: LeithSongs.ipa
