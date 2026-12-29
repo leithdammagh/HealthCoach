@@ -93,6 +93,29 @@ final class Player: ObservableObject {
     /// Set while the queue comes from a mood pick, so plays and skips teach that mood.
     var mood: Mood?
 
+    /// Songs skipped or swapped out since the current queue started. They stay out of this
+    /// queue and out of random picks until you start a new queue or pick them yourself.
+    private(set) var rejected = Set<UUID>()
+
+    /// Cover sent to the lock screen and the car for songs that have no artwork of their own.
+    static let defaultArt: UIImage = {
+        let size = CGSize(width: 600, height: 600)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let colors = [UIColor(red: 1.0, green: 0.64, blue: 0.27, alpha: 1).cgColor,
+                          UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            let config = UIImage.SymbolConfiguration(pointSize: 260, weight: .semibold)
+            if let note = UIImage(systemName: "music.note", withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                let origin = CGPoint(x: (size.width - note.size.width) / 2, y: (size.height - note.size.height) / 2)
+                note.draw(at: origin)
+            }
+        }
+    }()
+
     private let engine = AVAudioEngine()
     private let mix = AVAudioMixerNode()
     private let eq = AVAudioUnitEQ(numberOfBands: 5)
@@ -218,6 +241,7 @@ final class Player: ObservableObject {
     func play(_ songs: [Song], startAt start: Int = 0, mood: Mood? = nil) {
         guard !songs.isEmpty else { return }
         self.mood = mood
+        rejected.removeAll()
         let first = songs[max(0, min(start, songs.count - 1))]
         if shuffle {
             var rest = songs.filter { $0.id != first.id }
@@ -240,6 +264,7 @@ final class Player: ObservableObject {
         guard !pool.isEmpty else { return }
         shuffle = true
         self.mood = mood
+        rejected.removeAll()
         queue = pool.shuffled()
         index = 0
         load()
@@ -269,6 +294,43 @@ final class Player: ObservableObject {
         if song.id == current?.id { return }
         queue.insert(song, at: min(index + 1, queue.count))
         saveState()
+    }
+
+    /// Swaps the song that was going to play next for another one. The song that was
+    /// swapped out leaves the queue and doesn't come back on its own.
+    func replaceNext(with song: Song) {
+        guard current != nil, !queue.isEmpty else {
+            play([song])
+            return
+        }
+        if song.id == current?.id { return }
+        finishFade()
+        invalidatePrequeue()
+        if let i = queue.firstIndex(where: { $0.id == current?.id }) { index = i }
+        if index + 1 < queue.count, queue[index + 1].id != song.id {
+            rejected.insert(queue[index + 1].id)
+            queue.remove(at: index + 1)
+        }
+        rejected.remove(song.id)
+        queue.removeAll { $0.id == song.id }
+        if let i = queue.firstIndex(where: { $0.id == current?.id }) { index = i }
+        queue.insert(song, at: min(index + 1, queue.count))
+        saveState()
+    }
+
+    /// Picks a different next song at random from the whole library.
+    func randomNext() {
+        let skipOn = Prefs.shared.skipLearning
+        let currentID = current?.id
+        let nextID = upNext?.id
+        var pool = Library.shared.songs.filter {
+            $0.id != currentID && $0.id != nextID && !rejected.contains($0.id) && !(skipOn && Library.isOftenSkipped($0))
+        }
+        if pool.isEmpty {
+            pool = Library.shared.songs.filter { $0.id != currentID && $0.id != nextID }
+        }
+        guard let pick = pool.randomElement() else { return }
+        replaceNext(with: pick)
     }
 
     func moveUpcoming(from: IndexSet, to: Int) {
@@ -597,8 +659,17 @@ final class Player: ObservableObject {
 
     func next(byUser: Bool = true) {
         guard !queue.isEmpty else { return }
-        if byUser, !counted, let c = current, liveDur > 0, livePos < liveDur * 0.3 {
-            Library.shared.registerSkip(c.id, mood: mood)
+        if byUser, !counted, let c = current, liveDur > 0, livePos < liveDur * 0.5 {
+            if livePos < liveDur * 0.3 { Library.shared.registerSkip(c.id, mood: mood) }
+            // A skipped song leaves this queue, so it can't come round again until you pick it.
+            if queue.count > 1, let i = queue.firstIndex(where: { $0.id == c.id }) {
+                finishFade()
+                rejected.insert(c.id)
+                queue.remove(at: i)
+                index = i < queue.count ? i : 0
+                load()
+                return
+            }
         }
         if index + 1 < queue.count {
             index += 1
@@ -853,9 +924,8 @@ final class Player: ObservableObject {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: isPlaying ? livePos : time,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Prefs.shared.speed : 0.0
         ]
-        if let img = ArtCache.image(song.id) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
-        }
+        let img = ArtCache.image(song.id) ?? Player.defaultArt
+        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         publishWidgetState(title: fresh.title, artist: fresh.artist)
     }

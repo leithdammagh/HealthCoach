@@ -31,9 +31,11 @@ struct CarModeView: View {
                 Spacer(minLength: 0)
 
                 if let song = player.current {
+                    ArtView(song: song, size: 132)
+                        .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
                     VStack(spacing: 8) {
                         Text(song.title)
-                            .font(.system(size: 38, weight: .heavy))
+                            .font(.system(size: 34, weight: .heavy))
                             .multilineTextAlignment(.center)
                             .lineLimit(3)
                             .minimumScaleFactor(0.6)
@@ -83,9 +85,12 @@ struct CarModeView: View {
                     carButton("forward.fill", size: 40) { player.next() }
                 }
 
-                Button { showPicker = true } label: {
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        if let next = player.upNext {
+                            ArtView(song: next, size: 54)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
                             Text("UP NEXT").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
                             if let next = player.upNext {
                                 Text(next.title).font(.title3.weight(.bold)).foregroundStyle(.white).lineLimit(1)
@@ -94,24 +99,36 @@ struct CarModeView: View {
                                 Text("Nothing queued").font(.title3.weight(.bold)).foregroundStyle(.white)
                             }
                         }
-                        Spacer()
-                        Text("Change")
-                            .font(.headline)
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
-                            .background(Color.white, in: Capsule())
+                        Spacer(minLength: 0)
                     }
-                    .padding(18)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    HStack(spacing: 10) {
+                        Button { player.randomNext() } label: {
+                            Label("Random", systemImage: "dice.fill")
+                                .font(.headline)
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 54)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        }
+                        Button { showPicker = true } label: {
+                            Label("Choose", systemImage: "list.bullet")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 54)
+                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(lib.songs.count < 2 || player.current == nil)
                 }
-                .buttonStyle(.plain)
-                .disabled(lib.songs.isEmpty)
+                .padding(16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
-        .sheet(isPresented: $showPicker) { NextPickerView() }
+        .sheet(isPresented: $showPicker) { NextPickerView(replace: true) }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
@@ -129,6 +146,8 @@ struct CarModeView: View {
 
 /// Choose which song plays after the current one.
 struct NextPickerView: View {
+    /// True from car mode: the chosen song takes the place of the one that was next.
+    var replace = false
     @EnvironmentObject var lib: Library
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
@@ -166,7 +185,11 @@ struct NextPickerView: View {
 
     private func row(_ song: Song) -> some View {
         Button {
-            player.playNext(song)
+            if replace {
+                player.replaceNext(with: song)
+            } else {
+                player.playNext(song)
+            }
             dismiss()
         } label: {
             SongRow(song: song).padding(.vertical, 4)
