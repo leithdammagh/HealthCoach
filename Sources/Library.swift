@@ -40,6 +40,8 @@ struct SavedLibrary: Codable {
     var songs: [Song]
     var playlists: [Playlist]
     var history: [PlayEvent]?
+    var aliases: [String: String]?
+    var notSame: [String]?
 }
 
 enum SmartList: String, CaseIterable, Identifiable {
@@ -198,6 +200,10 @@ final class Library: ObservableObject {
     @Published var lastImportMessage: String?
     @Published var artVersion = 0
     var history: [PlayEvent] = []
+    /// Artist spellings you merged: simplified name -> the name to show. Applied to new imports too.
+    var aliases: [String: String] = [:]
+    /// Pairs of artists you said are different, so they aren't suggested again.
+    var notSame = Set<String>()
 
     var pendingDates: [String: Date] = [:]
     private var scanning = false
@@ -223,11 +229,13 @@ final class Library: ObservableObject {
             songs = saved.songs
             playlists = saved.playlists
             history = saved.history ?? []
+            aliases = saved.aliases ?? [:]
+            notSame = Set(saved.notSame ?? [])
         }
     }
 
     func save() {
-        let snapshot = SavedLibrary(songs: songs, playlists: playlists, history: history)
+        let snapshot = SavedLibrary(songs: songs, playlists: playlists, history: history, aliases: aliases, notSame: Array(notSame))
         DispatchQueue.global(qos: .utility).async {
             if let data = try? JSONEncoder().encode(snapshot) {
                 try? data.write(to: Library.saveURL, options: .atomic)
@@ -265,6 +273,7 @@ final class Library: ObservableObject {
             $0.artist = artist.isEmpty ? "Unknown artist" : artist
             $0.album = album
         }
+        normalizeArtists()
     }
 
     func delete(_ song: Song) {
@@ -492,7 +501,9 @@ final class Library: ObservableObject {
     func setArtist(_ ids: Set<UUID>, to name: String) {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        aliases[Library.artistKey(clean)] = clean
         for i in songs.indices where ids.contains(songs[i].id) { songs[i].artist = clean }
+        normalizeArtists()
         save()
         Player.shared.updateNowPlaying()
     }
@@ -520,17 +531,103 @@ final class Library: ObservableObject {
     }
 
     func renameArtist(_ old: String, to new: String) {
-        setArtist(Set(songs.filter { $0.artist == old }.map { $0.id }), to: new)
+        let clean = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        aliases[Library.artistKey(old)] = clean
+        aliases[Library.artistKey(clean)] = clean
+        setArtist(Set(songs.filter { $0.artist == old }.map { $0.id }), to: clean)
     }
 
-    private static func artistKey(_ name: String) -> String {
-        name.lowercased().split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
+    /// A name with capitals, accents, spaces and punctuation removed: "El Grande Toto" and "ElGrandeToto" give the same key.
+    static func artistKey(_ name: String) -> String {
+        let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        return String(String.UnicodeScalarView(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+    }
+
+    private static func pairKey(_ a: String, _ b: String) -> String {
+        let x = artistKey(a)
+        let y = artistKey(b)
+        return x < y ? x + "|" + y : y + "|" + x
+    }
+
+    private static func editDistance(_ a: String, _ b: String) -> Int {
+        let x = Array(a)
+        let y = Array(b)
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var previous = Array(0...y.count)
+        for i in 1...x.count {
+            var row = [i] + Array(repeating: 0, count: y.count)
+            for j in 1...y.count {
+                let cost = x[i - 1] == y[j - 1] ? 0 : 1
+                row[j] = min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + cost)
+            }
+            previous = row
+        }
+        return previous[y.count]
+    }
+
+    /// Applies the merges you chose, then merges names that differ only by capitals, spaces,
+    /// accents or punctuation. Runs after every import and edit. Returns how many songs changed.
+    @discardableResult
+    func normalizeArtists() -> Int {
+        var changed = 0
+        for i in songs.indices {
+            if let target = aliases[Library.artistKey(songs[i].artist)], songs[i].artist != target {
+                songs[i].artist = target
+                changed += 1
+            }
+        }
+        changed += mergeArtistSpellings()
+        if changed > 0 { save() }
+        return changed
+    }
+
+    /// Artists whose names are close but not identical, for you to confirm: "Ktyb" and "Ktybon".
+    var artistSuggestions: [(a: String, b: String)] {
+        let names = Array(Set(songs.map { $0.artist })).filter { $0 != "Unknown artist" }.sorted()
+        let keys = names.map { Library.artistKey($0) }
+        var out: [(a: String, b: String)] = []
+        guard names.count > 1 else { return out }
+        for i in 0..<(names.count - 1) {
+            for j in (i + 1)..<names.count {
+                let x = keys[i]
+                let y = keys[j]
+                if x.isEmpty || y.isEmpty || x == y { continue }
+                let short = x.count <= y.count ? x : y
+                let long = x.count <= y.count ? y : x
+                let contained = short.count >= 4 && long.contains(short)
+                let close = short.count >= 5 && Library.editDistance(x, y) <= 1
+                if (contained || close) && !notSame.contains(Library.pairKey(names[i], names[j])) {
+                    out.append((a: names[i], b: names[j]))
+                }
+            }
+        }
+        return out
+    }
+
+    /// Moves every song by `from` to `into`, and remembers it for songs added later.
+    func mergeArtists(from: String, into: String) {
+        guard from != into else { return }
+        for i in songs.indices where songs[i].artist == from { songs[i].artist = into }
+        aliases[Library.artistKey(from)] = into
+        aliases[Library.artistKey(into)] = into
+        save()
+        Player.shared.updateNowPlaying()
+    }
+
+    func markNotSame(_ a: String, _ b: String) {
+        notSame.insert(Library.pairKey(a, b))
+        save()
     }
 
     /// Artists written more than one way ("Drake", "drake ", "DRAKE").
     var artistSpellingGroups: [[String]] {
         var groups: [String: Set<String>] = [:]
-        for s in songs { groups[Library.artistKey(s.artist), default: []].insert(s.artist) }
+        for s in songs {
+            let key = Library.artistKey(s.artist)
+            if !key.isEmpty { groups[key, default: []].insert(s.artist) }
+        }
         return groups.values.filter { $0.count > 1 }.map { $0.sorted() }.sorted { $0[0] < $1[0] }
     }
 
@@ -545,6 +642,7 @@ final class Library: ObservableObject {
                 songs[i].artist = best
                 changed += 1
             }
+            aliases[Library.artistKey(best)] = best
         }
         if changed > 0 { save() }
         return changed
@@ -585,7 +683,7 @@ final class Library: ObservableObject {
 
     /// Writes playlists, favorites, play counts and history to a file. The audio files are not included.
     func exportBackup() -> URL? {
-        let snapshot = SavedLibrary(songs: songs, playlists: playlists, history: history)
+        let snapshot = SavedLibrary(songs: songs, playlists: playlists, history: history, aliases: aliases, notSame: Array(notSame))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted]
         guard let data = try? enc.encode(snapshot) else { return nil }
@@ -644,6 +742,9 @@ final class Library: ObservableObject {
             }
         }
         history.sort { $0.date < $1.date }
+        for (key, name) in saved.aliases ?? [:] where aliases[key] == nil { aliases[key] = name }
+        notSame.formUnion(saved.notSame ?? [])
+        normalizeArtists()
         save()
         let missing = saved.songs.count - matched
         return "Restored \(matched) songs and \(lists) playlists." + (missing > 0 ? " \(missing) songs in the backup aren't on this phone." : "")
@@ -730,6 +831,7 @@ final class Library: ObservableObject {
                 }
                 lib.pendingDates = [:]
                 lib.scanning = false
+                lib.normalizeArtists()
                 lib.save()
                 lib.analyzeMissing()
             }

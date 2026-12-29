@@ -293,6 +293,13 @@ struct SettingsView: View {
 
                 Section("Library") {
                     NavigationLink { TidyView() } label: { Label("Tidy up songs", systemImage: "wand.and.stars") }
+                    NavigationLink { MergeArtistsView() } label: {
+                        HStack {
+                            Label("Merge artist names", systemImage: "arrow.triangle.merge")
+                            Spacer()
+                            Text("\(lib.artistSuggestions.count)").foregroundStyle(.secondary)
+                        }
+                    }
                     NavigationLink { DuplicatesView() } label: {
                         HStack {
                             Label("Find duplicates", systemImage: "doc.on.doc")
@@ -693,5 +700,48 @@ struct DailyMixView: View {
         .onAppear {
             if songs.isEmpty { songs = lib.dailyMix() }
         }
+    }
+}
+
+// MARK: - Merge artists
+
+struct MergeArtistsView: View {
+    @EnvironmentObject var lib: Library
+
+    private func count(_ name: String) -> Int { lib.songs.filter { $0.artist == name }.count }
+
+    var body: some View {
+        let pairs = lib.artistSuggestions
+        Group {
+            if pairs.isEmpty {
+                ContentUnavailableView("Nothing to merge", systemImage: "checkmark.circle",
+                                       description: Text("Names that differ only by capitals, spaces or accents are merged for you. Close matches show up here to confirm."))
+            } else {
+                List {
+                    Section {
+                        Text("These look like the same artist written two ways. Pick the name to keep, or say they are different. Your choice also applies to songs you add later.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
+                        Section {
+                            Button { lib.mergeArtists(from: pair.b, into: pair.a) } label: {
+                                Label("Keep \"\(pair.a)\" (\(count(pair.a)) songs)", systemImage: "checkmark.circle")
+                            }
+                            Button { lib.mergeArtists(from: pair.a, into: pair.b) } label: {
+                                Label("Keep \"\(pair.b)\" (\(count(pair.b)) songs)", systemImage: "checkmark.circle")
+                            }
+                            Button(role: .destructive) { lib.markNotSame(pair.a, pair.b) } label: {
+                                Label("Not the same artist", systemImage: "xmark.circle")
+                            }
+                        } header: {
+                            Text("\(pair.a)  /  \(pair.b)")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Merge artist names")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
