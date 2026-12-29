@@ -1,4 +1,4 @@
-name: Build Onda
+name: Build Leith Songs
 on:
   push:
     branches: [music]
@@ -26,8 +26,8 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Onda.app Payload/
-          zip -qr Onda.ipa Payload
+          zip -qr LeithSongs.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: Onda-ipa
-          path: Onda.ipa
+          name: LeithSongs-ipa
+          path: LeithSongs.ipa
