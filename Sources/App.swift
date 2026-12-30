@@ -20,8 +20,34 @@ final class UIState: ObservableObject {
     @Published var showCar = false
 }
 
+/// Lets car mode turn sideways while the rest of the app stays upright.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var orientations: UIInterfaceOrientationMask = .portrait
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        AppDelegate.orientations
+    }
+}
+
+enum Rotation {
+    /// Sets which ways the screen may turn, and optionally turns it now.
+    static func allow(_ mask: UIInterfaceOrientationMask, turnTo: UIInterfaceOrientationMask? = nil) {
+        AppDelegate.orientations = mask
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        var controller = scene.keyWindow?.rootViewController
+        while let current = controller {
+            current.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = current.presentedViewController
+        }
+        if let turnTo {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: turnTo)) { _ in }
+        }
+    }
+}
+
 @main
 struct OndaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var library = Library.shared
     @StateObject private var player = Player.shared
     @StateObject private var ui = UIState()

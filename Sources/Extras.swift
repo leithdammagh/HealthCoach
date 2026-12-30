@@ -10,136 +10,189 @@ struct CarModeView: View {
     @State private var showPicker = false
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 18) {
-                HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.title2.weight(.bold)).frame(width: 56, height: 56)
-                            .background(Theme.card, in: Circle())
-                    }
-                    Spacer()
-                    Label(player.outputName, systemImage: player.onBluetooth ? "car.fill" : "iphone")
-                        .font(.headline)
-                        .foregroundStyle(player.onBluetooth ? Theme.accent : Color.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    RoutePicker().frame(width: 56, height: 56).background(Theme.card, in: Circle())
-                }
-                .foregroundStyle(.white)
-
-                Spacer(minLength: 0)
-
-                if let song = player.current {
-                    ArtView(song: song, size: 132)
-                        .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
-                    VStack(spacing: 8) {
-                        Text(song.title)
-                            .font(.system(size: 34, weight: .heavy))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(3)
-                            .minimumScaleFactor(0.6)
-                        Text(song.artist)
-                            .font(.title2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.card)
-                            Capsule().fill(Theme.accent)
-                                .frame(width: geo.size.width * CGFloat(player.duration > 0 ? min(1, player.time / player.duration) : 0))
-                        }
-                    }
-                    .frame(height: 8)
-                    HStack {
-                        Text(formatTime(player.time))
-                        Spacer()
-                        Text(formatTime(player.duration))
-                    }
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text("Nothing playing").font(.title.weight(.bold))
-                    Button {
-                        player.shufflePlay(lib.songs)
-                    } label: {
-                        Label("Shuffle everything", systemImage: "shuffle").font(.title3.weight(.bold)).padding(.horizontal, 26).padding(.vertical, 18)
-                            .background(Theme.accent, in: Capsule()).foregroundStyle(.black)
-                    }
-                    .disabled(lib.songs.isEmpty)
-                }
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 14) {
-                    carButton("backward.fill", size: 40) { player.previous() }
-                    Button { player.toggle() } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 64, weight: .bold))
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 130)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
-                    }
-                    carButton("forward.fill", size: 40) { player.next() }
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        if let next = player.upNext {
-                            ArtView(song: next, size: 54)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("UP NEXT").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
-                            if let next = player.upNext {
-                                Text(next.title).font(.title3.weight(.bold)).foregroundStyle(.white).lineLimit(1)
-                                Text(next.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                            } else {
-                                Text("Nothing queued").font(.title3.weight(.bold)).foregroundStyle(.white)
+        GeometryReader { geo in
+            let wide = geo.size.width > geo.size.height
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if wide {
+                    // Wide layout for a mirrored car screen: song on the left, controls on the right.
+                    VStack(spacing: 10) {
+                        topBar(wide: true)
+                        HStack(alignment: .center, spacing: 22) {
+                            VStack(spacing: 10) {
+                                Spacer(minLength: 0)
+                                nowPlaying(artSize: max(80, min(170, geo.size.height * 0.36)), titleSize: 28)
+                                Spacer(minLength: 0)
                             }
+                            .frame(maxWidth: .infinity)
+                            VStack(spacing: 12) {
+                                Spacer(minLength: 0)
+                                controls(height: max(72, min(110, geo.size.height * 0.26)))
+                                upNextCard(compact: true)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity)
                         }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 18) {
+                        topBar(wide: false)
                         Spacer(minLength: 0)
+                        nowPlaying(artSize: 132, titleSize: 34)
+                        Spacer(minLength: 0)
+                        controls(height: 130)
+                        upNextCard(compact: false)
                     }
-                    HStack(spacing: 10) {
-                        Button { player.randomNext() } label: {
-                            Label("Random", systemImage: "dice.fill")
-                                .font(.headline)
-                                .foregroundStyle(.black)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 54)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        }
-                        Button { showPicker = true } label: {
-                            Label("Choose", systemImage: "list.bullet")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 54)
-                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(lib.songs.count < 2 || player.current == nil)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
                 }
-                .padding(16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
         }
         .sheet(isPresented: $showPicker) { NextPickerView(replace: true) }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            Rotation.allow(.allButUpsideDown)
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            Rotation.allow(.portrait, turnTo: .portrait)
+        }
     }
 
-    private func carButton(_ icon: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+    private func topBar(wide: Bool) -> some View {
+        let side: CGFloat = wide ? 46 : 56
+        return HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.title3.weight(.bold)).frame(width: side, height: side)
+                    .background(Theme.card, in: Circle())
+            }
+            Button {
+                Rotation.allow(.allButUpsideDown, turnTo: wide ? .portrait : .landscapeRight)
+            } label: {
+                Image(systemName: wide ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
+                    .font(.title3.weight(.bold)).frame(width: side, height: side)
+                    .background(Theme.card, in: Circle())
+            }
+            Spacer()
+            Label(player.outputName, systemImage: player.onBluetooth ? "car.fill" : "iphone")
+                .font(.headline)
+                .foregroundStyle(player.onBluetooth ? Theme.accent : Color.secondary)
+                .lineLimit(1)
+            Spacer()
+            RoutePicker().frame(width: side, height: side).background(Theme.card, in: Circle())
+        }
+        .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private func nowPlaying(artSize: CGFloat, titleSize: CGFloat) -> some View {
+        if let song = player.current {
+            ArtView(song: song, size: artSize)
+                .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
+            VStack(spacing: 6) {
+                Text(song.title)
+                    .font(.system(size: titleSize, weight: .heavy))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                Text(song.artist)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            GeometryReader { bar in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.card)
+                    Capsule().fill(Theme.accent)
+                        .frame(width: bar.size.width * CGFloat(player.duration > 0 ? min(1, player.time / player.duration) : 0))
+                }
+            }
+            .frame(height: 8)
+            HStack {
+                Text(formatTime(player.time))
+                Spacer()
+                Text(formatTime(player.duration))
+            }
+            .font(.headline.monospacedDigit())
+            .foregroundStyle(.secondary)
+        } else {
+            Text("Nothing playing").font(.title.weight(.bold))
+            Button {
+                player.shufflePlay(lib.songs)
+            } label: {
+                Label("Shuffle everything", systemImage: "shuffle").font(.title3.weight(.bold)).padding(.horizontal, 26).padding(.vertical, 18)
+                    .background(Theme.accent, in: Capsule()).foregroundStyle(.black)
+            }
+            .disabled(lib.songs.isEmpty)
+        }
+    }
+
+    private func controls(height: CGFloat) -> some View {
+        HStack(spacing: 14) {
+            carButton("backward.fill", height: height) { player.previous() }
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: height * 0.5, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: height * 0.26, style: .continuous))
+            }
+            carButton("forward.fill", height: height) { player.next() }
+        }
+    }
+
+    private func upNextCard(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+            HStack(spacing: 12) {
+                if let next = player.upNext {
+                    ArtView(song: next, size: compact ? 42 : 54)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("UP NEXT").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
+                    if let next = player.upNext {
+                        Text(next.title).font((compact ? Font.headline : Font.title3).weight(.bold)).foregroundStyle(.white).lineLimit(1)
+                        Text(next.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        Text("Nothing queued").font(.title3.weight(.bold)).foregroundStyle(.white)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 10) {
+                Button { player.randomNext() } label: {
+                    Label("Random", systemImage: "dice.fill")
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: compact ? 44 : 54)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                Button { showPicker = true } label: {
+                    Label("Choose", systemImage: "list.bullet")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: compact ? 44 : 54)
+                        .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(lib.songs.count < 2 || player.current == nil)
+        }
+        .padding(compact ? 12 : 16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func carButton(_ icon: String, height: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: size, weight: .bold))
+                .font(.system(size: height * 0.3, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 96, height: 130)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+                .frame(width: max(70, height * 0.74), height: height)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: height * 0.26, style: .continuous))
         }
     }
 }
